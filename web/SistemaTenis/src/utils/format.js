@@ -1,3 +1,7 @@
+import athleteStrideImg from '../assets/athlete-stride.jpg'
+import craftSoleImg from '../assets/craft-sole.jpg'
+import heroEditorialImg from '../assets/hero-editorial.jpg'
+
 export const RADAR_PALETTE = ['#C8FF00', '#38BDF8', '#FB923C', '#F43F5E']
 
 export const RATING_METRICS = [
@@ -42,12 +46,7 @@ export function hasComparableMetrics(sneaker) {
   })
 }
 
-const EDITORIAL_FALLBACK_IMAGES = [
-  '/assets/luxury_running_shoes_editorial.jpg',
-  '/assets/editorial_running_sneakers_lacing.jpg',
-  '/assets/shoe_sole_macro_studio.jpg',
-  '/assets/hero_runner.jpg',
-]
+const EDITORIAL_FALLBACK_IMAGES = [heroEditorialImg, craftSoleImg, athleteStrideImg]
 
 export function resolveSneakerImage(sneaker) {
   const candidate = typeof sneaker?.image_url === 'string' ? sneaker.image_url.trim() : ''

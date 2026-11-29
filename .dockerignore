@@ -1,0 +1,25 @@
+# Git & IDEs
+.git
+.gitignore
+.idea
+.vscode
+.agent
+.agents
+.impeccable
+.specify
+
+# Frontend (construído em container dedicado web/SistemaTenis/Dockerfile)
+web/SistemaTenis/node_modules
+web/SistemaTenis/dist
+
+# Segredos e artefatos locais
+.env
+.env.*
+!.env.example
+*.exe
+*.test
+*.out
+*.log
+*.tmp
+docs
+specs
