@@ -2,16 +2,32 @@ package crawler
 
 import (
 	"log"
+	"sort"
 )
 
-func SaveProduct(link string) {
-	mu.Lock()
-	defer mu.Unlock()
+func (cr *Crawler) saveProduct(link string) {
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
 
-	if productLinks[link] {
+	if _, exists := cr.knownURLs[link]; exists {
+		return
+	}
+	if cr.products[link] {
 		return
 	}
 
-	productLinks[link] = true
-	log.Println("[PRODUCT FOUND]", link)
+	cr.products[link] = true
+	log.Printf("[CRAWLER][PRODUCT] %s", link)
+}
+
+func (cr *Crawler) sortedProducts() []string {
+	cr.mu.Lock()
+	defer cr.mu.Unlock()
+
+	out := make([]string, 0, len(cr.products))
+	for link := range cr.products {
+		out = append(out, link)
+	}
+	sort.Strings(out)
+	return out
 }

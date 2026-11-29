@@ -1,0 +1,425 @@
+import { motion, useReducedMotion } from 'motion/react'
+import { useEffect, useState } from 'react'
+import { askChatRecommendations } from '../api/client'
+import { formatPrice, hasComparableMetrics, RATING_METRICS } from '../utils/format'
+
+const SCENARIOS = [
+  {
+    tag: 'LONGÃO',
+    prompt:
+      'Quero um tênis com ótimo amortecimento para treinos longos no asfalto até R$ 1.200.',
+  },
+  {
+    tag: 'PROVA 10K',
+    prompt: 'Preciso de um modelo leve e responsivo para tiros de velocidade e provas de 10km.',
+  },
+  {
+    tag: 'USO DIÁRIO',
+    prompt: 'Busco tênis com alta aderência e durabilidade para rotina diária intensa.',
+  },
+]
+
+const STEPS = [
+  '01 // Interpretando perfil biomecânico e piso...',
+  '02 // Consultando índice vetorial 0–100...',
+  '03 // Cruzando compostos no glossário oficial...',
+]
+
+const STAGGER_DELAYS = [0, 0.05, 0.09, 0.12]
+
+export function ChatPage({
+  user,
+  compareIds,
+  onToggleCompare,
+  onInspectSneaker,
+  onSessionExpired,
+  onNavigate,
+}) {
+  const shouldReduceMotion = useReducedMotion()
+  const [message, setMessage] = useState('')
+  const [category, setCategory] = useState('')
+  const [brand, setBrand] = useState('')
+  const [maxPriceBrl, setMaxPriceBrl] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [stepIdx, setStepIdx] = useState(0)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState(null)
+
+  useEffect(() => {
+    if (!loading) return undefined
+    const timer = setInterval(() => {
+      setStepIdx((prev) => (prev < STEPS.length - 1 ? prev + 1 : prev))
+    }, 850)
+    return () => clearInterval(timer)
+  }, [loading])
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    if (!message.trim()) return
+
+    setStepIdx(0)
+    setLoading(true)
+    setError('')
+    try {
+      const payload = {
+        message: message.trim(),
+        category: category.trim() || undefined,
+        brand: brand.trim() || undefined,
+        max_price_cents:
+          maxPriceBrl !== ''
+            ? Math.max(0, Math.round(Number(maxPriceBrl) * 100))
+            : undefined,
+        top_k: 4,
+      }
+      const res = await askChatRecommendations(payload)
+      setResult(res)
+    } catch (err) {
+      if (err?.status === 401) {
+        onSessionExpired?.()
+        setError('Sessão expirada. Entre novamente para consultar o especialista.')
+        return
+      }
+      setError(err.message || 'Erro ao consultar especialista IA')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F4F4F0] pb-28">
+      {/* Cabeçalho Full-Bleed */}
+      <section className="dark-surface bg-[#0C0C0D] px-4 py-10 text-[#FFFFFF] sm:px-8 lg:px-12">
+        <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.2em] text-[#C8FF00]">
+          AI BIOMECHANICS CONCIERGE
+        </span>
+        <h1 className="font-display mt-1 text-5xl font-black uppercase leading-[0.88] text-[#FFFFFF] sm:text-7xl">
+          DOSSIÊ{' '}
+          <span className="font-editorial font-normal italic lowercase tracking-normal text-[#C8FF00]">
+            personalizado
+          </span>
+        </h1>
+      </section>
+
+      {!user ? (
+        <div className="border-b border-[#0C0C0D]/12 bg-[#FFFFFF] px-4 py-20 sm:px-8 lg:px-12">
+          <div className="max-w-2xl">
+            <span className="font-mono-tech text-xs font-bold uppercase tracking-widest text-[#3A5200]">
+              IDENTIFICAÇÃO NECESSÁRIA
+            </span>
+            <h2 className="font-editorial mt-3 text-4xl leading-tight text-[#0C0C0D] sm:text-5xl">
+              Ative sua credencial gratuita para gerar dossiês sob medida.
+            </h2>
+            <p className="mt-3 text-sm leading-relaxed text-[#636369]">
+              O Mural, o Raio-X e a Arena Comparadora são abertos. Para processar consultas em
+              linguagem natural no motor de IA, identifique-se abaixo.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate('/login?next=/chat')}
+                className="pressable bg-[#C8FF00] px-6 py-3.5 font-mono-tech text-xs font-extrabold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#B8EC00]"
+              >
+                Entrar ou Criar Conta →
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/sneakers')}
+                className="pressable border border-[#0C0C0D] px-6 py-3.5 font-mono-tech text-xs font-bold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#0C0C0D] hover:text-[#FFFFFF]"
+              >
+                Voltar ao Mural
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid border-b border-[#0C0C0D]/12 lg:grid-cols-12">
+          {/* Painel Esquerdo: Briefing */}
+          <form
+            onSubmit={handleSubmit}
+            className="border-b border-[#0C0C0D]/12 bg-[#FFFFFF] p-6 sm:p-10 lg:col-span-5 lg:border-r lg:border-b-0"
+          >
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="rag-msg"
+                className="font-mono-tech text-xs font-bold uppercase tracking-widest text-[#0C0C0D]"
+              >
+                Descreva seu perfil e objetivo
+              </label>
+              <span className="font-mono-tech text-[11px] text-[#636369]">
+                {message.length}/500
+              </span>
+            </div>
+
+            <textarea
+              id="rag-msg"
+              rows={4}
+              required
+              minLength={3}
+              maxLength={500}
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="Ex.: Peso 78kg, corro 30km por semana no asfalto e busco proteger o joelho..."
+              className="mt-3 w-full border border-[#0C0C0D]/15 bg-[#F4F4F0] p-4 text-sm text-[#0C0C0D] focus:border-[#0C0C0D] focus:bg-[#FFFFFF] focus:outline-none"
+            />
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="rag-cat"
+                  className="block font-mono-tech text-[10px] font-bold uppercase text-[#636369]"
+                >
+                  Categoria
+                </label>
+                <input
+                  id="rag-cat"
+                  type="text"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  placeholder="Running"
+                  className="mt-1 w-full border border-[#0C0C0D]/15 bg-[#F4F4F0] px-3 py-2 text-xs text-[#0C0C0D] focus:border-[#0C0C0D] focus:bg-[#FFFFFF] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="rag-brand"
+                  className="block font-mono-tech text-[10px] font-bold uppercase text-[#636369]"
+                >
+                  Marca
+                </label>
+                <input
+                  id="rag-brand"
+                  type="text"
+                  value={brand}
+                  onChange={(e) => setBrand(e.target.value)}
+                  placeholder="Qualquer"
+                  className="mt-1 w-full border border-[#0C0C0D]/15 bg-[#F4F4F0] px-3 py-2 text-xs text-[#0C0C0D] focus:border-[#0C0C0D] focus:bg-[#FFFFFF] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="rag-max"
+                  className="block font-mono-tech text-[10px] font-bold uppercase text-[#636369]"
+                >
+                  Teto (R$)
+                </label>
+                <input
+                  id="rag-max"
+                  type="number"
+                  min="0"
+                  value={maxPriceBrl}
+                  onChange={(e) => setMaxPriceBrl(e.target.value)}
+                  placeholder="1200"
+                  className="mt-1 w-full border border-[#0C0C0D]/15 bg-[#F4F4F0] px-3 py-2 font-mono-tech text-xs text-[#0C0C0D] focus:border-[#0C0C0D] focus:bg-[#FFFFFF] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="mt-4 border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-900"
+              >
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading || message.trim().length < 3}
+              className="pressable mt-6 flex w-full items-center justify-between bg-[#0C0C0D] px-5 py-4 font-mono-tech text-xs font-extrabold uppercase tracking-wider text-[#C8FF00] hover:bg-[#1E1E22] disabled:opacity-45"
+            >
+              <span>{loading ? 'Processando dossiê...' : 'Gerar Recomendações'}</span>
+              <span aria-hidden="true">→</span>
+            </button>
+
+            <div className="mt-8 border-t border-[#0C0C0D]/10 pt-5">
+              <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#636369]">
+                CENÁRIOS DE TESTE RÁPIDO
+              </div>
+              <div className="mt-3 space-y-2">
+                {SCENARIOS.map((sc) => (
+                  <button
+                    key={sc.tag}
+                    type="button"
+                    onClick={() => setMessage(sc.prompt)}
+                    className="pressable block w-full border border-[#0C0C0D]/10 bg-[#F4F4F0] p-3 text-left text-xs text-[#0C0C0D] hover:border-[#0C0C0D]"
+                  >
+                    <span className="mr-2 bg-[#0C0C0D] px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[#C8FF00]">
+                      {sc.tag}
+                    </span>
+                    <span>{sc.prompt}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </form>
+
+          {/* Painel Direito: Dossiê */}
+          <div className="bg-[#F4F4F0] p-6 sm:p-10 lg:col-span-7">
+            {loading ? (
+              <div className="bg-[#0C0C0D] p-8 text-[#FFFFFF]">
+                <div className="flex items-center gap-3">
+                  <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#C8FF00] border-t-transparent" />
+                  <span className="font-mono-tech text-xs font-bold uppercase tracking-widest text-[#C8FF00]">
+                    MOTOR RAG EM EXECUÇÃO
+                  </span>
+                </div>
+                <div className="mt-6 space-y-2.5">
+                  {STEPS.map((label, idx) => (
+                    <div
+                      key={label}
+                      className={`border px-4 py-3 font-mono-tech text-xs ${
+                        idx <= stepIdx
+                          ? 'border-[#C8FF00]/40 bg-[#FFFFFF]/10 text-[#FFFFFF]'
+                          : 'border-[#FFFFFF]/10 text-[#FFFFFF]/35'
+                      }`}
+                    >
+                      {label}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : !result ? (
+              <div className="flex h-full min-h-[320px] flex-col justify-center border border-dashed border-[#0C0C0D]/20 bg-[#FFFFFF] p-10">
+                <span className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#3A5200]">
+                  AGUARDANDO BRIEFING
+                </span>
+                <h2 className="font-editorial mt-2 text-3xl text-[#0C0C0D]">
+                  Descreva sua necessidade ao lado para receber o dossiê.
+                </h2>
+                <p className="mt-2 max-w-md text-xs leading-relaxed text-[#636369]">
+                  A síntese apresentará os pares ideais do catálogo real, suas notas 0–100 e as
+                  tecnologias consultadas no glossário.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-8">
+                {/* Síntese */}
+                <section className="bg-[#0C0C0D] p-6 text-[#FFFFFF] sm:p-8">
+                  <div className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.2em] text-[#C8FF00]">
+                    PARECER TÉCNICO
+                  </div>
+                  <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#FFFFFF]/88">
+                    {result.answer}
+                  </p>
+                </section>
+
+                {/* Modelos recomendados */}
+                {Array.isArray(result.recommendations) && result.recommendations.length > 0 && (
+                  <section className="space-y-4">
+                    <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
+                      PARES RECOMENDADOS ({result.recommendations.length})
+                    </h2>
+                    {result.recommendations.map(({ sneaker, justification }, idx) => {
+                      const isSelected = compareIds.includes(sneaker.id)
+                      const comparable = hasComparableMetrics(sneaker)
+                      const delay = STAGGER_DELAYS[Math.min(idx, STAGGER_DELAYS.length - 1)]
+
+                      return (
+                        <motion.article
+                          key={sneaker.id}
+                          initial={
+                            shouldReduceMotion
+                              ? { opacity: 1 }
+                              : { opacity: 0, transform: 'translateY(8px)' }
+                          }
+                          animate={{ opacity: 1, transform: 'translateY(0px)' }}
+                          transition={{ duration: 0.22, delay, ease: [0.23, 1, 0.32, 1] }}
+                          className="border border-[#0C0C0D]/12 bg-[#FFFFFF] p-6"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#3A5200]">
+                                {sneaker.brand} · {sneaker.category}
+                              </div>
+                              <h3 className="font-display mt-1 text-3xl font-extrabold uppercase text-[#0C0C0D]">
+                                {sneaker.name}
+                              </h3>
+                            </div>
+                            <span className="bg-[#0C0C0D] px-3 py-1 font-mono-tech text-xs font-bold text-[#C8FF00]">
+                              {formatPrice(sneaker)}
+                            </span>
+                          </div>
+
+                          <p className="mt-3 text-xs leading-relaxed text-[#636369]">
+                            {justification}
+                          </p>
+
+                          {sneaker.ratings && (
+                            <div className="mt-4 grid grid-cols-5 gap-px bg-[#0C0C0D]/10 ring-1 ring-[#0C0C0D]/10">
+                              {RATING_METRICS.map((m) => (
+                                <div key={m.key} className="bg-[#F4F4F0] p-2 text-center">
+                                  <div className="font-mono-tech text-[9px] text-[#636369]">
+                                    {m.short}
+                                  </div>
+                                  <div className="font-mono-tech text-xs font-bold text-[#0C0C0D]">
+                                    {sneaker.ratings[m.key] ?? '—'}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="mt-4 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onInspectSneaker
+                                  ? onInspectSneaker(sneaker)
+                                  : onNavigate(`/sneakers/${sneaker.id}`)
+                              }
+                              className="pressable bg-[#0C0C0D] px-4 py-2.5 font-mono-tech text-xs font-bold uppercase text-[#FFFFFF] hover:bg-[#222226]"
+                            >
+                              Abrir Raio-X ↗
+                            </button>
+                            {comparable && (
+                              <button
+                                type="button"
+                                aria-pressed={isSelected}
+                                onClick={() => onToggleCompare(sneaker)}
+                                className={`pressable px-4 py-2.5 font-mono-tech text-xs font-bold uppercase ${
+                                  isSelected
+                                    ? 'bg-[#C8FF00] text-[#0C0C0D]'
+                                    : 'border border-[#0C0C0D]/20 bg-[#FFFFFF] text-[#0C0C0D]'
+                                }`}
+                              >
+                                {isSelected ? '✓ Na Arena' : '+ Arena'}
+                              </button>
+                            )}
+                          </div>
+                        </motion.article>
+                      )
+                    })}
+                  </section>
+                )}
+
+                {/* Glossário */}
+                {Array.isArray(result.glossary_technologies) &&
+                  result.glossary_technologies.length > 0 && (
+                    <section className="border border-[#0C0C0D]/12 bg-[#FFFFFF] p-6">
+                      <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
+                        GLOSSÁRIO DE ENGENHARIA CITADO
+                      </h2>
+                      <div className="mt-4 grid gap-px bg-[#0C0C0D]/10 sm:grid-cols-2">
+                        {result.glossary_technologies.map((tech) => (
+                          <div key={tech.key || tech.name} className="bg-[#F4F4F0] p-4">
+                            <div className="font-mono-tech text-[10px] font-bold uppercase text-[#3A5200]">
+                              {tech.domain || 'COMPOSTO'}
+                            </div>
+                            <div className="mt-1 text-sm font-bold text-[#0C0C0D]">{tech.name}</div>
+                            <p className="mt-1 text-xs leading-relaxed text-[#636369]">
+                              {tech.description}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

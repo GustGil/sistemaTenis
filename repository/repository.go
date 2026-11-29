@@ -17,30 +17,40 @@ var (
 )
 
 func Connect() {
-	err := godotenv.Load(".env")
-	if err != nil {
-		fmt.Println("Error loading .env file")
-		return
+	if err := ConnectWithError(context.Background()); err != nil {
+		fmt.Println("Erro ao conectar ao MongoDB:", err)
+	}
+}
+
+// ConnectWithError inicializa a conexão com o MongoDB usando MONGOSTRING e valida via Ping.
+func ConnectWithError(ctx context.Context) error {
+	_ = godotenv.Load(".env")
+
+	mongoString := os.Getenv("MONGOSTRING")
+	if mongoString == "" {
+		return fmt.Errorf("variável de ambiente MONGOSTRING não configurada")
 	}
 
-	MongoString := os.Getenv("MONGOSTRING")
-
-	client, err = mongo.Connect(
+	c, err := mongo.Connect(
 		options.Client().
-			ApplyURI(MongoString),
+			ApplyURI(mongoString),
 	)
-
 	if err != nil {
-		panic(err)
-		return
+		return fmt.Errorf("erro ao criar cliente MongoDB: %w", err)
 	}
 
+	if err := c.Ping(ctx, nil); err != nil {
+		_ = c.Disconnect(context.Background())
+		return fmt.Errorf("erro ao conectar ao MongoDB (ping): %w", err)
+	}
+
+	client = c
 	fmt.Println("Connected to MongoDB!")
-	return
+	return nil
 }
 
 func Disconnect() error {
-	if client != nil {
+	if client == nil {
 		return nil
 	}
 	return client.Disconnect(context.Background())

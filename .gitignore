@@ -1,0 +1,23 @@
+# Go
+*.exe
+*.test
+*.out
+vendor/
+
+# Node / Vite
+node_modules/
+dist/
+build/
+*.log
+
+# Environment
+.env
+.env.*
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp

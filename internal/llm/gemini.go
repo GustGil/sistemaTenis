@@ -1,0 +1,925 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"regexp"
+	"sistemaTenis/internal/models"
+	"sistemaTenis/internal/promptGenerator"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/genai"
+)
+
+const (
+	DefaultGeminiModel    = "gemini-3.1-pro-preview"
+	DefaultEmbeddingModel = "gemini-embedding-001"
+	DefaultMaxRPM         = 14
+)
+
+// GeminiProvider implementa LLMProvider usando o SDK oficial do Google Gemini
+// com Structured Outputs obrigatórios (JSON Schema).
+type GeminiProvider struct {
+	client         *genai.Client
+	model          string
+	embeddingModel string
+	rpmMu          sync.Mutex
+	minInterval    time.Duration
+	nextAllowed    time.Time
+}
+
+type queryResponsePayload struct {
+	Queries []string `json:"queries"`
+}
+
+// NewGeminiProvider cria um provedor Gemini autenticado via apiKey.
+func NewGeminiProvider(ctx context.Context, apiKey, model string) (*GeminiProvider, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, fmt.Errorf("GEMINI_API_KEY não configurada")
+	}
+	if strings.TrimSpace(model) == "" {
+		model = DefaultGeminiModel
+	}
+
+	client, err := genai.NewClient(ctx, &genai.ClientConfig{
+		APIKey:  apiKey,
+		Backend: genai.BackendGeminiAPI,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("erro ao inicializar cliente Gemini: %w", err)
+	}
+
+	p := &GeminiProvider{
+		client:         client,
+		model:          model,
+		embeddingModel: DefaultEmbeddingModel,
+		minInterval:    time.Minute / DefaultMaxRPM,
+	}
+	if rawRPM := strings.TrimSpace(os.Getenv("GEMINI_RPM")); rawRPM != "" {
+		if rpm, err := strconv.Atoi(rawRPM); err == nil {
+			p.SetMaxRPM(rpm)
+		}
+	}
+	return p, nil
+}
+
+// SetMaxRPM configura o limite de requisições por minuto (<= 0 desativa o limitador).
+func (g *GeminiProvider) SetMaxRPM(rpm int) {
+	if g == nil {
+		return
+	}
+	g.rpmMu.Lock()
+	defer g.rpmMu.Unlock()
+	if rpm <= 0 {
+		g.minInterval = 0
+		return
+	}
+	g.minInterval = time.Minute / time.Duration(rpm)
+}
+
+// SetEmbeddingModel permite configurar o modelo de embeddings utilizado por EmbedText.
+func (g *GeminiProvider) SetEmbeddingModel(model string) {
+	if g == nil {
+		return
+	}
+	if trimmed := strings.TrimSpace(model); trimmed != "" {
+		g.embeddingModel = trimmed
+	}
+}
+
+// GenerateSearchQueries solicita ao Gemini uma lista estruturada de queries de pesquisa para o tênis.
+func (g *GeminiProvider) GenerateSearchQueries(ctx context.Context, sneaker models.Tenis) ([]string, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+
+	sysPrompt, userPrompt := promptGenerator.BuildQueryPrompt(&sneaker)
+	minItems := int64(1)
+	minLen := int64(3)
+
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"queries": {
+					Type:        genai.TypeArray,
+					Description: "Lista de consultas de pesquisa técnica sobre o tênis",
+					MinItems:    &minItems,
+					Items: &genai.Schema{
+						Type:      genai.TypeString,
+						MinLength: &minLen,
+					},
+				},
+			},
+			Required: []string{"queries"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, userPrompt, config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na chamada ao Gemini: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini")
+	}
+
+	return ParseQueriesResponse(resp.Text())
+}
+
+// ParseQueriesResponse valida e extrai a lista de queries do JSON retornado pelo LLM.
+func ParseQueriesResponse(rawJSON string) ([]string, error) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return nil, fmt.Errorf("resposta JSON vazia do LLM")
+	}
+
+	var payload queryResponsePayload
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return nil, fmt.Errorf("falha ao decodificar JSON estruturado de queries: %w", err)
+	}
+	if len(payload.Queries) == 0 {
+		return nil, fmt.Errorf("lista de queries retornada pelo LLM está vazia")
+	}
+
+	return payload.Queries, nil
+}
+
+// ExtractTechnicalSpecs extrai dimensions e technical_specs do texto limpo das fontes usando JSON Schema estrito.
+func (g *GeminiProvider) ExtractTechnicalSpecs(ctx context.Context, sneaker models.Tenis, cleanTexts []string) (*models.ExtractedSpecs, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+	if len(cleanTexts) == 0 {
+		return nil, fmt.Errorf("nenhum texto limpo fornecido para extração")
+	}
+
+	sysPrompt := `Você é um engenheiro especialista em calçados esportivos.
+Extraia EXCLUSIVAMENTE com base nos textos fornecidos as dimensões e especificações técnicas do tênis.
+Se uma medida numérica não estiver presente nos textos, use 0. Não invente dados.`
+
+	userPrompt := fmt.Sprintf("Tênis: %s (%s)\n\nFontes:\n%s",
+		sneaker.Name, sneaker.Category, strings.Join(cleanTexts, "\n---\n"))
+
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"dimensions": {
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"length_mm":      {Type: genai.TypeNumber},
+						"width_mm":       {Type: genai.TypeNumber},
+						"height_mm":      {Type: genai.TypeNumber},
+						"foam_height_mm": {Type: genai.TypeNumber},
+					},
+				},
+				"technical_specs": {
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"cushioning_technology": {Type: genai.TypeString},
+						"outsole_pattern":       {Type: genai.TypeString},
+						"materials_by_part": {
+							Type: genai.TypeObject,
+							Properties: map[string]*genai.Schema{
+								"upper":   {Type: genai.TypeString},
+								"midsole": {Type: genai.TypeString},
+								"outsole": {Type: genai.TypeString},
+								"lining":  {Type: genai.TypeString},
+							},
+						},
+					},
+					Required: []string{"cushioning_technology", "outsole_pattern", "materials_by_part"},
+				},
+			},
+			Required: []string{"dimensions", "technical_specs"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, userPrompt, config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na extração técnica via Gemini: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini na extração")
+	}
+
+	return ParseExtractedSpecsResponse(resp.Text())
+}
+
+// ParseExtractedSpecsResponse valida e decodifica o JSON de especificações técnicas extraídas.
+func ParseExtractedSpecsResponse(rawJSON string) (*models.ExtractedSpecs, error) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return nil, fmt.Errorf("resposta JSON vazia na extração técnica")
+	}
+
+	var specs models.ExtractedSpecs
+	if err := json.Unmarshal([]byte(trimmed), &specs); err != nil {
+		return nil, fmt.Errorf("falha ao decodificar ExtractedSpecs: %w", err)
+	}
+	if strings.TrimSpace(specs.TechnicalSpecs.CushioningTechnology) == "" &&
+		strings.TrimSpace(specs.TechnicalSpecs.MaterialsByPart.Upper) == "" &&
+		strings.TrimSpace(specs.TechnicalSpecs.MaterialsByPart.Midsole) == "" {
+		return nil, fmt.Errorf("extração técnica vazia sem atributos relevantes")
+	}
+
+	return &specs, nil
+}
+
+// EvaluateExtraction executa a autoavaliação agêntica comparando os atributos extraídos com as fontes.
+func (g *GeminiProvider) EvaluateExtraction(ctx context.Context, sneaker models.Tenis, specs *models.ExtractedSpecs, cleanTexts []string) (*models.EvaluationOutcome, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+	if specs == nil {
+		return nil, fmt.Errorf("specs não podem ser nil na avaliação")
+	}
+
+	specsJSON, err := json.Marshal(specs)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao serializar specs para avaliação: %w", err)
+	}
+
+	sysPrompt := `Você é um auditor técnico rigoroso de dados de calçados esportivos.
+Compare os dados estruturados extraídos com os textos das fontes.
+Aprove (approved=true) somente se os dados forem consistentes com as fontes e contiverem informações técnicas úteis.
+Se houver alucinações, contradições ou lacunas críticas, reprove (approved=false) explicando o motivo em reason e listando missing_fields.`
+
+	userPrompt := fmt.Sprintf("Tênis: %s (%s)\n\nDados Extraídos:\n%s\n\nFontes:\n%s",
+		sneaker.Name, sneaker.Category, string(specsJSON), strings.Join(cleanTexts, "\n---\n"))
+
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"approved": {Type: genai.TypeBoolean},
+				"reason":   {Type: genai.TypeString},
+				"missing_fields": {
+					Type:  genai.TypeArray,
+					Items: &genai.Schema{Type: genai.TypeString},
+				},
+			},
+			Required: []string{"approved", "reason"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, userPrompt, config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na autoavaliação via Gemini: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini na avaliação")
+	}
+
+	return ParseEvaluationResponse(resp.Text())
+}
+
+// ParseEvaluationResponse valida e decodifica a decisão estruturada do avaliador agêntico.
+func ParseEvaluationResponse(rawJSON string) (*models.EvaluationOutcome, error) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return nil, fmt.Errorf("resposta JSON vazia na avaliação agêntica")
+	}
+
+	var outcome models.EvaluationOutcome
+	if err := json.Unmarshal([]byte(trimmed), &outcome); err != nil {
+		return nil, fmt.Errorf("falha ao decodificar EvaluationOutcome: %w", err)
+	}
+	if strings.TrimSpace(outcome.Reason) == "" {
+		return nil, fmt.Errorf("avaliação agêntica sem justificativa (reason)")
+	}
+	return &outcome, nil
+}
+
+// ExtractAndEvaluateSpecs executa a extração técnica estruturada, captura de source_snippets e autoavaliação agêntica em 1 única chamada Gemini.
+func (g *GeminiProvider) ExtractAndEvaluateSpecs(ctx context.Context, sneaker models.Tenis, pages []FetchedSourceInput) (*models.ExtractionEvaluationResult, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+	if len(pages) == 0 {
+		return nil, fmt.Errorf("lista de fontes limpas vazia para extração unificada")
+	}
+
+	formattedSources := make([]string, 0, len(pages))
+	for i, p := range pages {
+		text := strings.TrimSpace(p.CleanText)
+		if text == "" {
+			continue
+		}
+		header := fmt.Sprintf("[FONTE %d | URL: %s", i+1, strings.TrimSpace(p.URL))
+		if title := strings.TrimSpace(p.Title); title != "" {
+			header += fmt.Sprintf(" | TÍTULO: %s", title)
+		}
+		header += "]"
+		formattedSources = append(formattedSources, header+"\n"+text)
+	}
+	if len(formattedSources) == 0 {
+		return nil, fmt.Errorf("nenhuma fonte com texto válido para extração unificada")
+	}
+
+	sysPrompt := `Você é um engenheiro especialista e auditor técnico de calçados esportivos.
+Em UMA ÚNICA análise das fontes fornecidas:
+1. Extraia os atributos técnicos estruturados do tênis (dimensions em milímetros; technical_specs com cushioning_technology, outsole_pattern e materials_by_part para upper, midsole, outsole, lining). Use 0 ou string vazia APENAS para campos não mencionados nas fontes. Nunca invente dados.
+2. Extraia até 8 evidências textuais curtas em source_snippets (field, source_url, snippet com no máximo 240 caracteres copiados ou resumidos fielmente da fonte correspondente).
+3. Avalie a extração em evaluation (approved, reason, missing_fields):
+   - APROVE (approved=true) se as fontes comprovarem pelo menos: cushioning_technology, ao menos 2 materiais principais (entre upper, midsole ou outsole) e no mínimo 1 evidência factual em source_snippets fiel ao texto, sem contradições.
+   - Campos complementares (dimensions em mm como length_mm/width_mm/height_mm/foam_height_mm, outsole_pattern e lining) devem ser preenchidos quando constarem nas fontes, mas sua omissão pelo fabricante NÃO deve causar reprovação.
+   - REPROVE (approved=false) apenas se faltar cushioning_technology, se houver menos de 2 materiais principais comprovados ou se os textos não pertencerem ao modelo pesquisado.`
+
+	userPrompt := fmt.Sprintf("Tênis: %s (Categoria: %s, Marca: %s)\n\nFontes Web Coletadas:\n%s",
+		sneaker.Name, sneaker.Category, sneaker.Brand, strings.Join(formattedSources, "\n\n---\n\n"))
+
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"dimensions": {
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"length_mm":      {Type: genai.TypeNumber},
+						"width_mm":       {Type: genai.TypeNumber},
+						"height_mm":      {Type: genai.TypeNumber},
+						"foam_height_mm": {Type: genai.TypeNumber},
+					},
+				},
+				"technical_specs": {
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"cushioning_technology": {Type: genai.TypeString},
+						"outsole_pattern":       {Type: genai.TypeString},
+						"materials_by_part": {
+							Type: genai.TypeObject,
+							Properties: map[string]*genai.Schema{
+								"upper":   {Type: genai.TypeString},
+								"midsole": {Type: genai.TypeString},
+								"outsole": {Type: genai.TypeString},
+								"lining":  {Type: genai.TypeString},
+							},
+						},
+					},
+				},
+				"source_snippets": {
+					Type: genai.TypeArray,
+					Items: &genai.Schema{
+						Type: genai.TypeObject,
+						Properties: map[string]*genai.Schema{
+							"field":      {Type: genai.TypeString},
+							"source_url": {Type: genai.TypeString},
+							"snippet":    {Type: genai.TypeString},
+						},
+						Required: []string{"field", "source_url", "snippet"},
+					},
+				},
+				"evaluation": {
+					Type: genai.TypeObject,
+					Properties: map[string]*genai.Schema{
+						"approved": {Type: genai.TypeBoolean},
+						"reason":   {Type: genai.TypeString},
+						"missing_fields": {
+							Type:  genai.TypeArray,
+							Items: &genai.Schema{Type: genai.TypeString},
+						},
+					},
+					Required: []string{"approved", "reason"},
+				},
+			},
+			Required: []string{"dimensions", "technical_specs", "source_snippets", "evaluation"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, userPrompt, config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na extração e avaliação unificada via Gemini: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini na extração unificada")
+	}
+
+	return ParseExtractionEvaluationResponse(resp.Text())
+}
+
+// ParseExtractionEvaluationResponse valida e decodifica o contrato JSON Schema unificado da Etapa 3,
+// higienizando source_snippets (máx. 8 itens, snippet <= 240 chars) e aplicando o critério mínimo de aprovação.
+func ParseExtractionEvaluationResponse(rawJSON string) (*models.ExtractionEvaluationResult, error) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return nil, fmt.Errorf("resposta JSON vazia na extração e avaliação unificada")
+	}
+
+	var result models.ExtractionEvaluationResult
+	if err := json.Unmarshal([]byte(trimmed), &result); err != nil {
+		return nil, fmt.Errorf("falha ao decodificar ExtractionEvaluationResult: %w", err)
+	}
+	if strings.TrimSpace(result.Evaluation.Reason) == "" {
+		return nil, fmt.Errorf("avaliação unificada sem justificativa (evaluation.reason)")
+	}
+
+	result.SourceSnippets = models.NormalizeSourceSnippets(result.SourceSnippets)
+
+	if result.Evaluation.Approved {
+		var missing []string
+		if strings.TrimSpace(result.TechnicalSpecs.CushioningTechnology) == "" {
+			missing = append(missing, "cushioning_technology")
+		}
+		matCount := 0
+		if strings.TrimSpace(result.TechnicalSpecs.MaterialsByPart.Upper) != "" {
+			matCount++
+		}
+		if strings.TrimSpace(result.TechnicalSpecs.MaterialsByPart.Midsole) != "" {
+			matCount++
+		}
+		if strings.TrimSpace(result.TechnicalSpecs.MaterialsByPart.Outsole) != "" {
+			matCount++
+		}
+		if matCount < 2 {
+			missing = append(missing, "materials_by_part (mínimo 2 entre upper, midsole, outsole)")
+		}
+		if len(result.SourceSnippets) == 0 {
+			missing = append(missing, "source_snippets")
+		}
+		if len(missing) > 0 {
+			result.Evaluation.Approved = false
+			result.Evaluation.MissingFields = append(result.Evaluation.MissingFields, missing...)
+			result.Evaluation.Reason = fmt.Sprintf("Reprovado por critério mínimo obrigatório ausente (%s): %s",
+				strings.Join(missing, ", "), result.Evaluation.Reason)
+		}
+	}
+
+	return &result, nil
+}
+
+// CheckSemanticCohesion verifica a coerência semântica entre nome/categoria, dimensões e especificações técnicas do tênis.
+func (g *GeminiProvider) CheckSemanticCohesion(ctx context.Context, sneaker models.Tenis) (*models.CohesionOutcome, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+
+	payload := struct {
+		Name           string                  `json:"name"`
+		Brand          string                  `json:"brand,omitempty"`
+		Category       string                  `json:"category,omitempty"`
+		Dimensions     *models.Dimensions      `json:"dimensions,omitempty"`
+		TechnicalSpecs *models.TechnicalSpecs  `json:"technical_specs,omitempty"`
+		SourceSnippets []models.SourceEvidence `json:"source_snippets,omitempty"`
+	}{
+		Name:           sneaker.Name,
+		Brand:          sneaker.Brand,
+		Category:       sneaker.Category,
+		Dimensions:     sneaker.Dimensions,
+		TechnicalSpecs: sneaker.TechnicalSpecs,
+		SourceSnippets: models.NormalizeSourceSnippets(sneaker.SourceSnippets),
+	}
+
+	sneakerJSON, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao serializar tênis para checagem de coesão: %w", err)
+	}
+
+	sysPrompt := `Você é um auditor técnico rigoroso de dados de calçados esportivos.
+Analise a coesão semântica entre o nome/marca/categoria do tênis, suas dimensões (valores 0 significam não informado), suas especificações técnicas e as evidências factuais coletadas em source_snippets (quando presentes).
+Aprove (approved=true) somente se os dados forem tecnicamente plausíveis, consistentes entre si, respaldados pelas evidências em source_snippets e livres de contradições ou texto genérico/sem sentido.
+Se detectar inconsistências, dados absurdos ou contradições, reprove (approved=false) explicando em reason e listando os pontos em inconsistencies.`
+
+	userPrompt := fmt.Sprintf("Dados do tênis para auditoria de coesão:\n%s", string(sneakerJSON))
+
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"approved": {Type: genai.TypeBoolean},
+				"reason":   {Type: genai.TypeString},
+				"inconsistencies": {
+					Type:  genai.TypeArray,
+					Items: &genai.Schema{Type: genai.TypeString},
+				},
+			},
+			Required: []string{"approved", "reason"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, userPrompt, config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na checagem de coesão via Gemini: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini na checagem de coesão")
+	}
+
+	return ParseCohesionResponse(resp.Text())
+}
+
+// ParseCohesionResponse valida e decodifica a resposta estruturada de coesão semântica.
+func ParseCohesionResponse(rawJSON string) (*models.CohesionOutcome, error) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return nil, fmt.Errorf("resposta JSON vazia na checagem de coesão")
+	}
+
+	var outcome models.CohesionOutcome
+	if err := json.Unmarshal([]byte(trimmed), &outcome); err != nil {
+		return nil, fmt.Errorf("falha ao decodificar CohesionOutcome: %w", err)
+	}
+	if strings.TrimSpace(outcome.Reason) == "" {
+		return nil, fmt.Errorf("checagem de coesão sem justificativa (reason)")
+	}
+	return &outcome, nil
+}
+
+// GenerateNormalizedRatings calcula e normaliza os 5 ratings do tênis como inteiros estritos no intervalo 0-100.
+func (g *GeminiProvider) GenerateNormalizedRatings(ctx context.Context, sneaker models.Tenis) (*models.Ratings, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+
+	payload := struct {
+		Name           string                 `json:"name"`
+		Brand          string                 `json:"brand,omitempty"`
+		Category       string                 `json:"category,omitempty"`
+		Dimensions     *models.Dimensions     `json:"dimensions,omitempty"`
+		TechnicalSpecs *models.TechnicalSpecs `json:"technical_specs,omitempty"`
+	}{
+		Name:           sneaker.Name,
+		Brand:          sneaker.Brand,
+		Category:       sneaker.Category,
+		Dimensions:     sneaker.Dimensions,
+		TechnicalSpecs: sneaker.TechnicalSpecs,
+	}
+
+	sneakerJSON, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao serializar tênis para geração de ratings: %w", err)
+	}
+
+	minVal := 0.0
+	maxVal := 100.0
+	scoreSchema := func(desc string) *genai.Schema {
+		return &genai.Schema{
+			Type:        genai.TypeInteger,
+			Description: desc,
+			Minimum:     &minVal,
+			Maximum:     &maxVal,
+		}
+	}
+
+	sysPrompt := `Você é um especialista em avaliação técnica de calçados esportivos.
+Com base nas especificações técnicas e dimensões do tênis, atribua pontuações normalizadas EXCLUSIVAMENTE como números inteiros entre 0 e 100 para os 5 atributos:
+- cushioning: nível de amortecimento e absorção de impacto
+- grip: tração e aderência do solado
+- comfort: conforto geral, ajuste e respirabilidade do cabedal
+- weight: eficiência de leveza (quanto mais leve para sua categoria, maior a pontuação)
+- durability: resistência ao desgaste dos materiais e solado`
+
+	userPrompt := fmt.Sprintf("Calcule os ratings normalizados (inteiros 0-100) para:\n%s", string(sneakerJSON))
+
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"cushioning": scoreSchema("Pontuação inteira de amortecimento (0-100)"),
+				"grip":       scoreSchema("Pontuação inteira de aderência (0-100)"),
+				"comfort":    scoreSchema("Pontuação inteira de conforto (0-100)"),
+				"weight":     scoreSchema("Pontuação inteira de leveza (0-100)"),
+				"durability": scoreSchema("Pontuação inteira de durabilidade (0-100)"),
+			},
+			Required: []string{"cushioning", "grip", "comfort", "weight", "durability"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, userPrompt, config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na geração de ratings via Gemini: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini na geração de ratings")
+	}
+
+	return ParseRatingsResponse(resp.Text())
+}
+
+// ParseRatingsResponse valida e decodifica o JSON de ratings garantindo presença dos 5 campos e faixa inteira 0-100.
+func ParseRatingsResponse(rawJSON string) (*models.Ratings, error) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return nil, fmt.Errorf("resposta JSON vazia na geração de ratings")
+	}
+
+	var raw struct {
+		Cushioning *int `json:"cushioning"`
+		Grip       *int `json:"grip"`
+		Comfort    *int `json:"comfort"`
+		Weight     *int `json:"weight"`
+		Durability *int `json:"durability"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
+		return nil, fmt.Errorf("falha ao decodificar Ratings: %w", err)
+	}
+
+	if raw.Cushioning == nil || raw.Grip == nil || raw.Comfort == nil || raw.Weight == nil || raw.Durability == nil {
+		return nil, fmt.Errorf("ratings incompletos: todos os 5 atributos são obrigatórios")
+	}
+
+	ratings := &models.Ratings{
+		Cushioning: *raw.Cushioning,
+		Grip:       *raw.Grip,
+		Comfort:    *raw.Comfort,
+		Weight:     *raw.Weight,
+		Durability: *raw.Durability,
+	}
+	if err := ratings.Validate(); err != nil {
+		return nil, err
+	}
+	return ratings, nil
+}
+
+// ValidateEmbedding garante que o vetor possui exatamente 768 dimensões finitas.
+func ValidateEmbedding(vec []float32) error {
+	return models.ValidateEmbedding(vec)
+}
+
+// EmbedText gera um embedding semântico de 768 dimensões para o texto informado usando Gemini Embeddings.
+func (g *GeminiProvider) EmbedText(ctx context.Context, text string) ([]float32, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil, fmt.Errorf("texto vazio não pode ser vetorizado")
+	}
+
+	model := strings.TrimSpace(g.embeddingModel)
+	if model == "" {
+		model = DefaultEmbeddingModel
+	}
+
+	dim := int32(EmbeddingDimensions)
+	cfg := &genai.EmbedContentConfig{
+		OutputDimensionality: &dim,
+	}
+
+	resp, err := g.client.Models.EmbedContent(ctx, model, genai.Text(trimmed), cfg)
+	if err != nil {
+		return nil, fmt.Errorf("erro na geração de embedding via Gemini: %w", err)
+	}
+	if resp == nil || len(resp.Embeddings) == 0 || resp.Embeddings[0] == nil {
+		return nil, fmt.Errorf("resposta vazia recebida do Gemini Embeddings")
+	}
+
+	vec := resp.Embeddings[0].Values
+	if err := ValidateEmbedding(vec); err != nil {
+		return nil, err
+	}
+	return vec, nil
+}
+
+// RecommendSneakers sintetiza recomendações fundamentadas exclusivamente nos candidatos e glossário recuperados.
+func (g *GeminiProvider) RecommendSneakers(
+	ctx context.Context,
+	query string,
+	candidates []models.Tenis,
+	glossary []models.TechnologyGlossaryEntry,
+) (*models.RecommendationSynthesis, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+	if strings.TrimSpace(query) == "" {
+		return nil, fmt.Errorf("consulta do usuário não pode ser vazia")
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("nenhum candidato disponível para síntese")
+	}
+
+	type candidateDTO struct {
+		ID             string                 `json:"id"`
+		Name           string                 `json:"name"`
+		Brand          string                 `json:"brand,omitempty"`
+		Category       string                 `json:"category,omitempty"`
+		PriceCents     int64                  `json:"price_cents,omitempty"`
+		Ratings        *models.Ratings        `json:"ratings,omitempty"`
+		TechnicalSpecs *models.TechnicalSpecs `json:"technical_specs,omitempty"`
+	}
+	candidateList := make([]candidateDTO, 0, len(candidates))
+	for _, c := range candidates {
+		candidateList = append(candidateList, candidateDTO{
+			ID:             c.ID.Hex(),
+			Name:           c.Name,
+			Brand:          c.Brand,
+			Category:       c.Category,
+			PriceCents:     c.PriceCents,
+			Ratings:        c.Ratings,
+			TechnicalSpecs: c.TechnicalSpecs,
+		})
+	}
+
+	type glossaryDTO struct {
+		Key         string `json:"key"`
+		Name        string `json:"name"`
+		Domain      string `json:"domain"`
+		Description string `json:"description"`
+	}
+	glossaryList := make([]glossaryDTO, 0, len(glossary))
+	for _, gEntry := range glossary {
+		glossaryList = append(glossaryList, glossaryDTO{
+			Key:         gEntry.Key,
+			Name:        gEntry.Name,
+			Domain:      gEntry.Domain,
+			Description: gEntry.Description,
+		})
+	}
+
+	contextPayload, err := json.Marshal(map[string]any{
+		"candidates": candidateList,
+		"glossary":   glossaryList,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("erro ao serializar contexto RAG: %w", err)
+	}
+
+	sysPrompt := `Você é um especialista consultor de tênis esportivos da plataforma Trainki.
+Responda em português com base EXCLUSIVAMENTE nos tênis candidatos e no glossário de tecnologias fornecidos.
+NUNCA invente modelos, preços, ratings ou IDs que não estejam na lista de candidatos.
+Para cada modelo recomendado, informe exatamente o sneaker_id correspondente e uma justificativa técnica objetiva.`
+
+	userPrompt := fmt.Sprintf("Preferência do usuário: %s\n\nContexto recuperado:\n%s",
+		strings.TrimSpace(query), string(contextPayload))
+
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"answer": {Type: genai.TypeString},
+				"recommendations": {
+					Type: genai.TypeArray,
+					Items: &genai.Schema{
+						Type: genai.TypeObject,
+						Properties: map[string]*genai.Schema{
+							"sneaker_id":    {Type: genai.TypeString},
+							"justification": {Type: genai.TypeString},
+						},
+						Required: []string{"sneaker_id", "justification"},
+					},
+				},
+			},
+			Required: []string{"answer", "recommendations"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, userPrompt, config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na síntese RAG via Gemini: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini na síntese RAG")
+	}
+
+	return ParseRecommendationResponse(resp.Text())
+}
+
+// ParseRecommendationResponse valida e decodifica o JSON estruturado da recomendação RAG.
+func ParseRecommendationResponse(rawJSON string) (*models.RecommendationSynthesis, error) {
+	trimmed := strings.TrimSpace(rawJSON)
+	if trimmed == "" {
+		return nil, fmt.Errorf("resposta JSON vazia na síntese RAG")
+	}
+
+	var synthesis models.RecommendationSynthesis
+	if err := json.Unmarshal([]byte(trimmed), &synthesis); err != nil {
+		return nil, fmt.Errorf("falha ao decodificar RecommendationSynthesis: %w", err)
+	}
+	if strings.TrimSpace(synthesis.Answer) == "" {
+		return nil, fmt.Errorf("síntese RAG sem resposta textual (answer)")
+	}
+	for i, rec := range synthesis.Recommendations {
+		if strings.TrimSpace(rec.SneakerID) == "" || strings.TrimSpace(rec.Justification) == "" {
+			return nil, fmt.Errorf("recomendação %d inválida: sneaker_id e justification são obrigatórios", i)
+		}
+	}
+	return &synthesis, nil
+}
+
+var retryAfterRe = regexp.MustCompile(`(?:Please retry in |retryDelay:)(\d+(?:\.\d+)?)s`)
+
+func isRateLimitError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "Error 429") || strings.Contains(msg, "RESOURCE_EXHAUSTED")
+}
+
+func isDailyQuotaError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "PerDay") || strings.Contains(msg, "per day")
+}
+
+func parseRetryDelay(errMsg string) time.Duration {
+	if m := retryAfterRe.FindStringSubmatch(errMsg); len(m) == 2 {
+		if secs, err := strconv.ParseFloat(m[1], 64); err == nil && secs > 0 {
+			d := time.Duration(secs*float64(time.Second)) + time.Second
+			if d > 90*time.Second {
+				return 90 * time.Second
+			}
+			return d
+		}
+	}
+	return 60 * time.Second
+}
+
+func (g *GeminiProvider) waitRateLimit(ctx context.Context) error {
+	if g == nil {
+		return nil
+	}
+	g.rpmMu.Lock()
+	interval := g.minInterval
+	if interval <= 0 {
+		g.rpmMu.Unlock()
+		return nil
+	}
+	now := time.Now()
+	var wait time.Duration
+	if g.nextAllowed.After(now) {
+		wait = g.nextAllowed.Sub(now)
+		g.nextAllowed = g.nextAllowed.Add(interval)
+	} else {
+		g.nextAllowed = now.Add(interval)
+	}
+	g.rpmMu.Unlock()
+
+	if wait <= 0 {
+		return nil
+	}
+	select {
+	case <-time.After(wait):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (g *GeminiProvider) generateContentWithRetry(ctx context.Context, userPrompt string, config *genai.GenerateContentConfig) (*genai.GenerateContentResponse, error) {
+	const (
+		maxRateLimitRetries = 2
+		perCallTimeout      = 45 * time.Second
+	)
+	var lastErr error
+	for attempt := 0; attempt <= maxRateLimitRetries; attempt++ {
+		if err := g.waitRateLimit(ctx); err != nil {
+			return nil, err
+		}
+		callCtx, cancel := context.WithTimeout(ctx, perCallTimeout)
+		resp, err := g.client.Models.GenerateContent(callCtx, g.model, genai.Text(userPrompt), config)
+		cancel()
+		if err == nil {
+			return resp, nil
+		}
+		lastErr = err
+		if !isRateLimitError(err) || isDailyQuotaError(err) || attempt == maxRateLimitRetries {
+			return nil, err
+		}
+
+		wait := parseRetryDelay(err.Error())
+		log.Printf("[GEMINI] rate limit (429), aguardando %s antes da tentativa %d/%d", wait.Round(time.Second), attempt+1, maxRateLimitRetries)
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return nil, lastErr
+}
