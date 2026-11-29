@@ -125,9 +125,10 @@ Produto:
 Nome: %s
 Catergoria: %s
 Preço: %s
+Link: %s
 
 Gere exatamente 15 pesquisas
-`, tenis.Name, tenis.Price, tenis.Category),
+`, tenis.Name, tenis.Price, tenis.Category, tenis.Url),
 		}}
 	return message
 

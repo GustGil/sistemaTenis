@@ -4,21 +4,17 @@ import (
 	"context"
 	"fmt"
 	"sistemaTenis/internal/product"
-	"sistemaTenis/internal/promptGenerator"
-	"time"
+	"sistemaTenis/repository"
 
-	ollama "github.com/prathyushnallamothu/ollamago"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func Init() {
+	ctx := context.Background()
+	tenis, err := repository.GetAnyByID(ctx, "shoe", "")
+	fmt.Println(tenis)
 
-	tenis := product.GetShoesByParam(&bson.M{
-		"url": 1,
-		"_id": 1,
-	})
-
-	prompt := promptGenerator.GeneratePrompt(&tenis)
+	/*prompt := promptGenerator.GeneratePrompt(&tenis)
 
 	client := ollama.NewClient(
 		ollama.WithTimeout(time.Minute * 10),
@@ -31,5 +27,5 @@ func Init() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(resp.Message.Content)
+	fmt.Println(resp.Message.Content)*/
 }
