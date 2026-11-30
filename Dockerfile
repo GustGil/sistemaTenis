@@ -1,5 +1,18 @@
 # ==============================================================================
-# Stage 1: Compilação dos binários Go (API REST/SSE + Workers das Etapas 1 a 5)
+# Stage 1: Build do Frontend React 19 + TailwindCSS v4 (Vite)
+# ==============================================================================
+FROM node:22-alpine AS frontend-builder
+
+WORKDIR /web
+
+COPY web/SistemaTenis/package.json web/SistemaTenis/package-lock.json ./
+RUN npm ci
+
+COPY web/SistemaTenis ./
+RUN npm run build
+
+# ==============================================================================
+# Stage 2: Compilação dos binários Go (API REST/SSE + Workers das Etapas 1 a 5)
 # ==============================================================================
 FROM golang:1.26-alpine AS builder
 
@@ -40,6 +53,7 @@ COPY --from=builder /out/searchAgent /app/searchAgent
 COPY --from=builder /out/collector /app/collector
 COPY --from=builder /out/validator /app/validator
 COPY --from=builder /out/vectorizer /app/vectorizer
+COPY --from=frontend-builder /web/dist /app/web/dist
 
 USER trainki
 

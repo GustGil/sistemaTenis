@@ -303,10 +303,18 @@ func main() {
 	careHandler := handlers.NewCareHandler(careService)
 	chatHandler := handlers.NewChatHandler(chatRecommender)
 
+	frontendDir := strings.TrimSpace(os.Getenv("FRONTEND_DIST_DIR"))
+	if frontendDir == "" {
+		if _, err := os.Stat("/app/web/dist/index.html"); err == nil {
+			frontendDir = "/app/web/dist"
+		}
+	}
+
 	router := api.NewRouter(api.RouterConfig{
 		RequireAuth:  middleware.RequireAuth(authService),
 		RequireAdmin: middleware.RequireAdmin(),
 		HealthCheck:  healthHandler.Check,
+		FrontendDir:  frontendDir,
 		Registrars: []api.RouteRegistrar{
 			authHandler,
 			sneakerHandler,
