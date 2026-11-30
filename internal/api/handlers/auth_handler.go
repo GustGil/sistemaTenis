@@ -3,33 +3,49 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/api/middleware"
 	"sistemaTenis/internal/auth"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 )
 
 // AuthHandler expõe os endpoints de autenticação baseados em cookie HttpOnly.
 type AuthHandler struct {
 	service      *auth.Service
 	cookieSecure bool
+	rateLimiter  gin.HandlerFunc
 }
 
-// NewAuthHandler cria o handler de autenticação.
+// NewAuthHandler cria o handler de autenticação com rate-limiting padrão contra força bruta (20 req/min por IP).
 func NewAuthHandler(service *auth.Service, cookieSecure bool) *AuthHandler {
 	return &AuthHandler{
 		service:      service,
 		cookieSecure: cookieSecure,
+		rateLimiter:  middleware.NewIPRateLimiter(20, time.Minute),
 	}
+}
+
+// WithRateLimit permite customizar a política de rate-limiting nos endpoints públicos de autenticação.
+func (h *AuthHandler) WithRateLimit(maxRequests int, window time.Duration) *AuthHandler {
+	h.rateLimiter = middleware.NewIPRateLimiter(maxRequests, window)
+	return h
 }
 
 // RegisterRoutes registra as rotas de autenticação nos grupos público e protegido.
 func (h *AuthHandler) RegisterRoutes(public, protected, _ *gin.RouterGroup) {
 	authPublic := public.Group("/auth")
-	authPublic.POST("/register", h.Register)
-	authPublic.POST("/login", h.Login)
+	if h.rateLimiter != nil {
+		authPublic.POST("/register", h.rateLimiter, h.Register)
+		authPublic.POST("/login", h.rateLimiter, h.Login)
+	} else {
+		authPublic.POST("/register", h.Register)
+		authPublic.POST("/login", h.Login)
+	}
 	authPublic.POST("/logout", h.Logout)
 
 	authProtected := protected.Group("/auth")
@@ -39,12 +55,12 @@ func (h *AuthHandler) RegisterRoutes(public, protected, _ *gin.RouterGroup) {
 type registerRequest struct {
 	Name     string `json:"name" binding:"required,min=2,max=100"`
 	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required,min=8"`
+	Password string `json:"password" binding:"required,min=8,max=72"`
 }
 
 type loginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required"`
+	Password string `json:"password" binding:"required,max=72"`
 }
 
 // Register cria uma nova conta de usuário com papel padrão "user".
@@ -141,5 +157,20 @@ func decodeStrictJSON(c *gin.Context, dst any) error {
 	}
 	dec := json.NewDecoder(c.Request.Body)
 	dec.DisallowUnknownFields()
-	return dec.Decode(dst)
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if dec.More() {
+		return errors.New("múltiplos objetos JSON não permitidos")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if binding.Validator != nil {
+		if err := binding.Validator.ValidateStruct(dst); err != nil {
+			return err
+		}
+	}
+	return nil
 }

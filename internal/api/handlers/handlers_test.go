@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/api/middleware"
+	"sistemaTenis/internal/auth"
 	"sistemaTenis/internal/care"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/pipeline"
@@ -585,5 +586,204 @@ func TestChatHandler_RecommendationsAuthValidationAndErrors(t *testing.T) {
 	rAuth.ServeHTTP(rec502, httptest.NewRequest(http.MethodPost, "/api/v1/chat/recommendations", strings.NewReader(`{"message":"tênis de trilha"}`)))
 	if rec502.Code != http.StatusBadGateway {
 		t.Fatalf("expected 502 on downstream provider error, got %d", rec502.Code)
+	}
+}
+
+type fakeHandlerUserRepo struct {
+	byEmail map[string]*models.User
+	byID    map[bson.ObjectID]*models.User
+}
+
+func newFakeHandlerUserRepo() *fakeHandlerUserRepo {
+	return &fakeHandlerUserRepo{
+		byEmail: make(map[string]*models.User),
+		byID:    make(map[bson.ObjectID]*models.User),
+	}
+}
+
+func (f *fakeHandlerUserRepo) EnsureIndexes(context.Context) error { return nil }
+
+func (f *fakeHandlerUserRepo) Create(_ context.Context, user *models.User) error {
+	email := auth.NormalizeEmail(user.Email)
+	if _, exists := f.byEmail[email]; exists {
+		return auth.ErrEmailAlreadyExists
+	}
+	copyU := *user
+	f.byEmail[email] = &copyU
+	f.byID[user.ID] = &copyU
+	return nil
+}
+
+func (f *fakeHandlerUserRepo) FindByEmail(_ context.Context, email string) (*models.User, error) {
+	u, ok := f.byEmail[auth.NormalizeEmail(email)]
+	if !ok {
+		return nil, auth.ErrUserNotFound
+	}
+	copyU := *u
+	return &copyU, nil
+}
+
+func (f *fakeHandlerUserRepo) FindByID(_ context.Context, id bson.ObjectID) (*models.User, error) {
+	u, ok := f.byID[id]
+	if !ok {
+		return nil, auth.ErrUserNotFound
+	}
+	copyU := *u
+	return &copyU, nil
+}
+
+func TestAuthHandler_RegisterLoginMeLogoutCookieFlagsAndRateLimit(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	userRepo := newFakeHandlerUserRepo()
+	authSvc, err := auth.NewService(userRepo, "handler-test-jwt-secret-key", time.Hour)
+	if err != nil {
+		t.Fatalf("auth.NewService failed: %v", err)
+	}
+
+	authH := NewAuthHandler(authSvc, true).WithRateLimit(5, time.Minute)
+	r := api.NewRouter(api.RouterConfig{
+		RequireAuth:  middleware.RequireAuth(authSvc),
+		RequireAdmin: middleware.RequireAdmin(),
+		Registrars:   []api.RouteRegistrar{authH},
+	})
+
+	// 1. Rejeita campos desconhecidos, e-mail inválido e senha > 72 chars com 400
+	badBodies := []string{
+		`{"name":"Ana","email":"ana@test.com","password":"Password123","role":"admin"}`,
+		`{"name":"Ana","email":"nao-eh-email","password":"Password123"}`,
+		fmt.Sprintf(`{"name":"Ana","email":"ana@test.com","password":%q}`, strings.Repeat("P", 75)),
+	}
+	for _, body := range badBodies {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.1:4000"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for body %s, got %d (%s)", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Registro válido -> 201 Created e sem vazar password_hash
+	reqReg := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(`{"name":"Gustavo","email":"gustavo@test.com","password":"Password123"}`))
+	reqReg.RemoteAddr = "198.51.100.2:4000"
+	recReg := httptest.NewRecorder()
+	r.ServeHTTP(recReg, reqReg)
+	if recReg.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on register, got %d (%s)", recReg.Code, recReg.Body.String())
+	}
+	if strings.Contains(recReg.Body.String(), "Password123") || strings.Contains(recReg.Body.String(), "password_hash") {
+		t.Fatalf("password hash leaked in register response: %s", recReg.Body.String())
+	}
+
+	// 3. Registro duplicado -> 409 Conflict
+	reqDup := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(`{"name":"Gustavo","email":"GUSTAVO@test.com","password":"Password123"}`))
+	reqDup.RemoteAddr = "198.51.100.2:4000"
+	recDup := httptest.NewRecorder()
+	r.ServeHTTP(recDup, reqDup)
+	if recDup.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on duplicate register, got %d", recDup.Code)
+	}
+
+	// 4. Login válido -> 200 + Cookie HttpOnly, Secure, SameSite=Lax
+	reqLogin := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"gustavo@test.com","password":"Password123"}`))
+	reqLogin.RemoteAddr = "198.51.100.2:4000"
+	recLogin := httptest.NewRecorder()
+	r.ServeHTTP(recLogin, reqLogin)
+	if recLogin.Code != http.StatusOK {
+		t.Fatalf("expected 200 on login, got %d (%s)", recLogin.Code, recLogin.Body.String())
+	}
+
+	var sessionCookie *http.Cookie
+	for _, ck := range recLogin.Result().Cookies() {
+		if ck.Name == middleware.SessionCookieName {
+			sessionCookie = ck
+			break
+		}
+	}
+	if sessionCookie == nil || sessionCookie.Value == "" {
+		t.Fatal("expected trainki_session cookie on login")
+	}
+	if !sessionCookie.HttpOnly || !sessionCookie.Secure || sessionCookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("expected HttpOnly=true Secure=true SameSite=Lax, got %+v", sessionCookie)
+	}
+
+	// 5. GET /api/v1/auth/me com cookie -> 200
+	reqMe := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	reqMe.AddCookie(sessionCookie)
+	recMe := httptest.NewRecorder()
+	r.ServeHTTP(recMe, reqMe)
+	if recMe.Code != http.StatusOK || !strings.Contains(recMe.Body.String(), "gustavo@test.com") {
+		t.Fatalf("expected 200 on /auth/me, got %d (%s)", recMe.Code, recMe.Body.String())
+	}
+
+	// 6. POST /api/v1/auth/logout -> limpa cookie (MaxAge < 0)
+	reqLogout := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	recLogout := httptest.NewRecorder()
+	r.ServeHTTP(recLogout, reqLogout)
+	if recLogout.Code != http.StatusOK {
+		t.Fatalf("expected 200 on logout, got %d", recLogout.Code)
+	}
+	var clearedCookie *http.Cookie
+	for _, ck := range recLogout.Result().Cookies() {
+		if ck.Name == middleware.SessionCookieName {
+			clearedCookie = ck
+			break
+		}
+	}
+	if clearedCookie == nil || clearedCookie.MaxAge >= 0 {
+		t.Fatalf("expected cleared cookie with MaxAge < 0 on logout, got %+v", clearedCookie)
+	}
+
+	// 7. Excesso de tentativas do mesmo IP -> 429 Too Many Requests
+	for i := 0; i < 6; i++ {
+		reqSpam := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"gustavo@test.com","password":"wrong"}`))
+		reqSpam.RemoteAddr = "203.0.113.99:9000"
+		recSpam := httptest.NewRecorder()
+		r.ServeHTTP(recSpam, reqSpam)
+		if i == 5 && recSpam.Code != http.StatusTooManyRequests {
+			t.Fatalf("expected 429 on 6th attempt from same IP, got %d", recSpam.Code)
+		}
+	}
+}
+
+func TestPipelineHandler_SelectiveStartWithSneakerIDs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	repo := newFakeCatalogRepo()
+	selectedID := bson.NewObjectID()
+	otherActiveID := bson.NewObjectID()
+	repo.byID[selectedID] = &models.Tenis{
+		ID:     selectedID,
+		Name:   "Selected Failed Shoe",
+		Status: models.StatusCollectionFailed,
+		Paused: true,
+	}
+	repo.byID[otherActiveID] = &models.Tenis{
+		ID:     otherActiveID,
+		Name:   "Unselected Pending Shoe",
+		Status: models.StatusPending,
+		Paused: false,
+	}
+
+	ctrl := pipeline.NewController(nil, nil)
+	h := NewPipelineHandler(ctrl, repo, nil)
+	r := api.NewRouter(api.RouterConfig{Registrars: []api.RouteRegistrar{h}})
+
+	body := fmt.Sprintf(`{"sneaker_ids":[%q]}`, selectedID.Hex())
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/pipeline/start", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on selective start, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	if repo.byID[selectedID].Paused {
+		t.Fatal("expected selected sneaker to be unpaused")
+	}
+	if repo.byID[selectedID].Status != models.StatusGeneratedQueries {
+		t.Fatalf("expected selected collection_failed sneaker recovered to generated queries, got %q", repo.byID[selectedID].Status)
+	}
+	if !repo.byID[otherActiveID].Paused {
+		t.Fatal("expected unselected active sneaker to be paused/frozen")
 	}
 }

@@ -1,0 +1,102 @@
+services:
+  # ============================================================================
+  # API Principal (Imagem publicada no GHCR)
+  # ============================================================================
+  api:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-gustgil}/sistematenis-api:${IMAGE_TAG:-latest}
+    container_name: trainki-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      API_PORT: "8080"
+      GIN_MODE: ${GIN_MODE:-release}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - trainki-net
+
+  # ============================================================================
+  # Frontend Web Nginx (Imagem publicada no GHCR)
+  # ============================================================================
+  web:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-gustgil}/sistematenis-web:${IMAGE_TAG:-latest}
+    container_name: trainki-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-3000}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - trainki-net
+
+  # ============================================================================
+  # Workers sob demanda por etapa (docker compose -f docker-compose.prod.yml --profile workers run --rm <worker>)
+  # ============================================================================
+  basic-collector:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-gustgil}/sistematenis-api:${IMAGE_TAG:-latest}
+    entrypoint: ["/app/basicCollector"]
+    env_file:
+      - .env
+    profiles:
+      - workers
+    networks:
+      - trainki-net
+
+  search-agent:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-gustgil}/sistematenis-api:${IMAGE_TAG:-latest}
+    entrypoint: ["/app/searchAgent"]
+    env_file:
+      - .env
+    profiles:
+      - workers
+    networks:
+      - trainki-net
+
+  collector:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-gustgil}/sistematenis-api:${IMAGE_TAG:-latest}
+    entrypoint: ["/app/collector"]
+    env_file:
+      - .env
+    profiles:
+      - workers
+    networks:
+      - trainki-net
+
+  validator:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-gustgil}/sistematenis-api:${IMAGE_TAG:-latest}
+    entrypoint: ["/app/validator"]
+    env_file:
+      - .env
+    profiles:
+      - workers
+    networks:
+      - trainki-net
+
+  vectorizer:
+    image: ghcr.io/${GITHUB_REPOSITORY_OWNER:-gustgil}/sistematenis-api:${IMAGE_TAG:-latest}
+    entrypoint: ["/app/vectorizer"]
+    env_file:
+      - .env
+    profiles:
+      - workers
+    networks:
+      - trainki-net
+
+networks:
+  trainki-net:
+    driver: bridge

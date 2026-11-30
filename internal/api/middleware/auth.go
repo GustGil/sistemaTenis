@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/auth"
@@ -21,7 +23,12 @@ type TokenVerifier interface {
 	VerifyToken(tokenString string) (*auth.Claims, error)
 }
 
-// RequireAuth valida o cookie HttpOnly de sessão e injeta as claims no contexto Gin.
+// ActiveSessionVerifier estende TokenVerifier validando existência ativa e role atualizada no banco.
+type ActiveSessionVerifier interface {
+	VerifyActiveSession(ctx context.Context, tokenString string) (*auth.Claims, error)
+}
+
+// RequireAuth valida o cookie HttpOnly de sessão e injeta as claims atualizadas no contexto Gin.
 func RequireAuth(verifier TokenVerifier) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, err := c.Cookie(SessionCookieName)
@@ -30,8 +37,17 @@ func RequireAuth(verifier TokenVerifier) gin.HandlerFunc {
 			return
 		}
 
-		claims, err := verifier.VerifyToken(token)
+		var claims *auth.Claims
+		if activeVerifier, ok := verifier.(ActiveSessionVerifier); ok {
+			claims, err = activeVerifier.VerifyActiveSession(c.Request.Context(), token)
+		} else {
+			claims, err = verifier.VerifyToken(token)
+		}
 		if err != nil {
+			if !errors.Is(err, auth.ErrInvalidToken) {
+				api.RespondError(c, http.StatusServiceUnavailable, "AUTH_UNAVAILABLE", "falha temporária ao verificar sessão")
+				return
+			}
 			api.RespondError(c, http.StatusUnauthorized, "INVALID_SESSION", "sessão inválida ou expirada")
 			return
 		}

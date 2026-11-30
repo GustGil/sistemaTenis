@@ -84,13 +84,11 @@ func ProjectionAny(database, collection string, Param *bson.M) []bson.M {
 	cursor, err := c.Find(context.Background(), bson.M{}, opts)
 	if err != nil {
 		panic(err)
-		return nil
 	}
 
 	var result []bson.M
 	if err := cursor.All(context.Background(), &result); err != nil {
 		panic(err)
-		return nil
 	}
 	return result
 }

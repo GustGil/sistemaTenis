@@ -305,6 +305,7 @@ func TestWaitRateLimit_EnforcesSpacingAndContextCancel(t *testing.T) {
 	}
 
 	p.SetMaxRPM(1) // 1 minuto entre chamadas
+	_ = p.waitRateLimit(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
 	defer cancel()
 	if err := p.waitRateLimit(ctx); err == nil {

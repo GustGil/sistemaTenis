@@ -69,8 +69,8 @@ func (s *Service) Register(ctx context.Context, name, email, password string) (*
 	if _, err := mail.ParseAddress(cleanEmail); err != nil {
 		return nil, fmt.Errorf("%w: e-mail inválido", ErrInvalidInput)
 	}
-	if len(password) < 8 {
-		return nil, fmt.Errorf("%w: senha deve ter no mínimo 8 caracteres", ErrInvalidInput)
+	if len(password) < 8 || len(password) > 72 {
+		return nil, fmt.Errorf("%w: senha deve ter entre 8 e 72 caracteres", ErrInvalidInput)
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -157,6 +157,34 @@ func (s *Service) VerifyToken(tokenString string) (*Claims, error) {
 		return nil, ErrInvalidToken
 	}
 
+	return claims, nil
+}
+
+// VerifyActiveSession valida a assinatura/expiração do JWT e sincroniza existência e role atual do usuário no repositório.
+func (s *Service) VerifyActiveSession(ctx context.Context, tokenString string) (*Claims, error) {
+	claims, err := s.VerifyToken(tokenString)
+	if err != nil {
+		return nil, err
+	}
+	if s.repo == nil {
+		return claims, nil
+	}
+
+	objID, err := bson.ObjectIDFromHex(claims.UserID)
+	if err != nil {
+		return nil, ErrInvalidToken
+	}
+
+	user, err := s.repo.FindByID(ctx, objID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return nil, ErrInvalidToken
+		}
+		return nil, err
+	}
+
+	claims.Email = user.Email
+	claims.Role = user.Role
 	return claims, nil
 }
 

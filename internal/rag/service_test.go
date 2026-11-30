@@ -56,7 +56,11 @@ func (f *fakeRAGShoeRepo) SaveExtractedSpecs(context.Context, bson.ObjectID, *mo
 	f.mutationCalls.Add(1)
 	return nil
 }
-func (f *fakeRAGShoeRepo) RollbackCollection(context.Context, bson.ObjectID, string, int) (string, error) {
+func (f *fakeRAGShoeRepo) ReleaseCollectionClaim(context.Context, bson.ObjectID, string) error {
+	f.mutationCalls.Add(1)
+	return nil
+}
+func (f *fakeRAGShoeRepo) RollbackCollection(context.Context, bson.ObjectID, string, int, ...string) (string, error) {
 	f.mutationCalls.Add(1)
 	return "", nil
 }

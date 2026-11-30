@@ -1,12 +1,14 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/auth"
 	"sistemaTenis/internal/models"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -87,4 +89,103 @@ type registrarFunc func(public, protected, admin *gin.RouterGroup)
 
 func (f registrarFunc) RegisterRoutes(public, protected, admin *gin.RouterGroup) {
 	f(public, protected, admin)
+}
+
+type fakeActiveVerifier struct {
+	fakeVerifier
+	activeByToken map[string]*auth.Claims
+}
+
+func (f fakeActiveVerifier) VerifyActiveSession(_ context.Context, token string) (*auth.Claims, error) {
+	c, ok := f.activeByToken[token]
+	if !ok {
+		return nil, auth.ErrInvalidToken
+	}
+	return c, nil
+}
+
+func TestRequireAuth_ActiveSessionRevocationAndRoleSync(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	verifier := fakeActiveVerifier{
+		activeByToken: map[string]*auth.Claims{
+			// Mesmo se o JWT original era admin, no banco foi rebaixado para user:
+			"demoted-token": {UserID: "u1", Email: "u1@test.com", Role: models.RoleUser},
+		},
+	}
+
+	r := api.NewRouter(api.RouterConfig{
+		RequireAuth:  RequireAuth(verifier),
+		RequireAdmin: RequireAdmin(),
+		Registrars: []api.RouteRegistrar{
+			registrarFunc(func(_ *gin.RouterGroup, _ *gin.RouterGroup, admin *gin.RouterGroup) {
+				admin.POST("/admin-only", func(c *gin.Context) {
+					c.Status(http.StatusOK)
+				})
+			}),
+		},
+	})
+
+	// Usuário rebaixado no banco recebe 403 imediatamente
+	reqDemoted := httptest.NewRequest(http.MethodPost, "/api/v1/admin-only", nil)
+	reqDemoted.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "demoted-token"})
+	recDemoted := httptest.NewRecorder()
+	r.ServeHTTP(recDemoted, reqDemoted)
+	if recDemoted.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 after live role demotion, got %d", recDemoted.Code)
+	}
+
+	// Token de usuário deletado recebe 401
+	reqDeleted := httptest.NewRequest(http.MethodPost, "/api/v1/admin-only", nil)
+	reqDeleted.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "deleted-token"})
+	recDeleted := httptest.NewRecorder()
+	r.ServeHTTP(recDeleted, reqDeleted)
+	if recDeleted.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked/deleted user session, got %d", recDeleted.Code)
+	}
+}
+
+func TestNewIPRateLimiter_BlocksAfterThresholdAndResets(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/login", NewIPRateLimiter(2, 40*time.Millisecond), func(c *gin.Context) {
+		c.Status(http.StatusOK)
+	})
+
+	for i := 1; i <= 2; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/login", nil)
+		req.RemoteAddr = "203.0.113.10:54321"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("attempt %d expected 200, got %d", i, rec.Code)
+		}
+	}
+
+	// 3ª tentativa dentro da janela -> 429
+	reqBlocked := httptest.NewRequest(http.MethodPost, "/login", nil)
+	reqBlocked.RemoteAddr = "203.0.113.10:54321"
+	recBlocked := httptest.NewRecorder()
+	r.ServeHTTP(recBlocked, reqBlocked)
+	if recBlocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on rate limit exceeded, got %d", recBlocked.Code)
+	}
+
+	// Outro IP não é afetado
+	reqOtherIP := httptest.NewRequest(http.MethodPost, "/login", nil)
+	reqOtherIP.RemoteAddr = "198.51.100.7:12345"
+	recOtherIP := httptest.NewRecorder()
+	r.ServeHTTP(recOtherIP, reqOtherIP)
+	if recOtherIP.Code != http.StatusOK {
+		t.Fatalf("expected 200 for distinct IP, got %d", recOtherIP.Code)
+	}
+
+	// Após expirar a janela, o IP original volta a passar
+	time.Sleep(50 * time.Millisecond)
+	reqAfterWindow := httptest.NewRequest(http.MethodPost, "/login", nil)
+	reqAfterWindow.RemoteAddr = "203.0.113.10:54321"
+	recAfterWindow := httptest.NewRecorder()
+	r.ServeHTTP(recAfterWindow, reqAfterWindow)
+	if recAfterWindow.Code != http.StatusOK {
+		t.Fatalf("expected 200 after rate-limit window reset, got %d", recAfterWindow.Code)
+	}
 }

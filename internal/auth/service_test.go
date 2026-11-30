@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sistemaTenis/internal/models"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,5 +101,30 @@ func TestAuthService_RegisterLoginAndVerify(t *testing.T) {
 
 	if _, err := svc.VerifyToken(token + "tampered"); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("expected ErrInvalidToken for tampered token, got %v", err)
+	}
+
+	// Senha > 72 bytes deve retornar ErrInvalidInput (evitando erro 500 do bcrypt).
+	tooLongPass := strings.Repeat("A", 73)
+	if _, err := svc.Register(context.Background(), "João", "joao@example.com", tooLongPass); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput for >72 byte password, got %v", err)
+	}
+
+	// VerifyActiveSession sincroniza promoção/rebaixamento de role imediatamente a partir do banco.
+	stored := repo.byID[user.ID]
+	stored.Role = models.RoleAdmin
+	repo.byID[user.ID] = stored
+
+	activeClaims, err := svc.VerifyActiveSession(context.Background(), token)
+	if err != nil {
+		t.Fatalf("VerifyActiveSession failed: %v", err)
+	}
+	if activeClaims.Role != models.RoleAdmin {
+		t.Fatalf("expected live role %q synced from repo, got %q", models.RoleAdmin, activeClaims.Role)
+	}
+
+	// Se o usuário for removido do banco, VerifyActiveSession revoga a sessão imediatamente.
+	delete(repo.byID, user.ID)
+	if _, err := svc.VerifyActiveSession(context.Background(), token); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected ErrInvalidToken when user no longer exists, got %v", err)
 	}
 }

@@ -1,6 +1,6 @@
-import athleteStrideImg from '../assets/athlete-stride.jpg'
-import craftSoleImg from '../assets/craft-sole.jpg'
-import heroEditorialImg from '../assets/hero-editorial.jpg'
+const heroEditorialImg = new URL('../assets/hero-editorial.jpg', import.meta.url).href
+const craftSoleImg = new URL('../assets/craft-sole.jpg', import.meta.url).href
+const athleteStrideImg = new URL('../assets/athlete-stride.jpg', import.meta.url).href
 
 export const RADAR_PALETTE = ['#C8FF00', '#38BDF8', '#FB923C', '#F43F5E']
 
