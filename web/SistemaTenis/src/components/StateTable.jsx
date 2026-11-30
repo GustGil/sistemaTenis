@@ -1,50 +1,62 @@
 import { useState } from 'react'
+import { useI18n } from '../i18n/useI18n.js'
 import { resolveSneakerImage } from '../utils/format'
-import { STAGE_TARGET_LABELS, computeStageProgress } from '../utils/pipeline'
+import { computeStageProgress, getStageTargetLabels } from '../utils/pipeline'
 
 const STATUS_BADGE_META = {
   pending: {
-    label: 'Aguardando Queries',
+    pt: 'Aguardando Queries',
+    en: 'Awaiting Queries',
     tone: 'border-white/15 bg-white/[0.04] text-[#D8D8DF]',
   },
   'generated queries': {
-    label: 'Queries Prontas',
+    pt: 'Queries Prontas',
+    en: 'Queries Ready',
     tone: 'border-sky-400/35 bg-sky-400/10 text-sky-200',
   },
   collecting: {
-    label: 'Coletando na Web',
+    pt: 'Coletando na Web',
+    en: 'Collecting Web',
     tone: 'border-[#C8FF00]/45 bg-[#C8FF00]/12 text-[#C8FF00]',
   },
   data_extracted: {
-    label: 'Specs Extraídas',
+    pt: 'Specs Extraídas',
+    en: 'Specs Extracted',
     tone: 'border-emerald-400/35 bg-emerald-400/10 text-emerald-200',
   },
   validating: {
-    label: 'Auditando & Pontuando',
+    pt: 'Auditando & Pontuando',
+    en: 'Auditing & Scoring',
     tone: 'border-[#C8FF00]/45 bg-[#C8FF00]/12 text-[#C8FF00]',
   },
   'data fully collected': {
-    label: 'Validado (0–100)',
+    pt: 'Validado (0–100)',
+    en: 'Validated (0–100)',
     tone: 'border-violet-400/35 bg-violet-400/10 text-violet-200',
   },
   vectorizing: {
-    label: 'Gerando Vetor 768D',
+    pt: 'Gerando Vetor 768D',
+    en: 'Generating 768D Vector',
     tone: 'border-[#C8FF00]/45 bg-[#C8FF00]/12 text-[#C8FF00]',
   },
   vectorized: {
-    label: '100% Coletado & Vetorizado',
+    pt: '100% Coletado & Vetorizado',
+    en: '100% Collected & Vectorized',
     tone: 'border-emerald-400/40 bg-emerald-400/12 text-emerald-200',
   },
   collection_failed: {
-    label: 'Falha na Coleta',
+    pt: 'Falha na Coleta',
+    en: 'Collection Failed',
     tone: 'border-[#FF3B1D]/50 bg-[#FF3B1D]/15 text-[#FF8A75]',
   },
   validation_failed: {
-    label: 'Falha na Validação',
+    pt: 'Falha na Validação',
+    en: 'Validation Failed',
     tone: 'border-[#FF3B1D]/50 bg-[#FF3B1D]/15 text-[#FF8A75]',
   },
   vectorization_failed: {
-    label: 'Falha na Vetorização',
+    pt: 'Falha na Vetorização',
+    en: 'Vectorization Failed',
     tone: 'border-[#FF3B1D]/50 bg-[#FF3B1D]/15 text-[#FF8A75]',
   },
 }
@@ -71,6 +83,9 @@ export function StateTable({
   onRollback,
   onStartSelectedInStage,
 }) {
+  const { lang } = useI18n()
+  const isEn = lang === 'en'
+  const stageTargetLabels = getStageTargetLabels(lang)
   const [selectedTargets, setSelectedTargets] = useState({})
 
   const stageIds = items.map((i) => i.id)
@@ -85,7 +100,7 @@ export function StateTable({
   const avgStagePct =
     items.length > 0
       ? Math.round(
-          items.reduce((acc, item) => acc + computeStageProgress(item, stageNumber).stagePct, 0) /
+          items.reduce((acc, item) => acc + computeStageProgress(item, stageNumber, lang).stagePct, 0) /
             items.length
         )
       : 0
@@ -110,8 +125,12 @@ export function StateTable({
             className="relative flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center"
             title={
               allStageSelected
-                ? 'Desmarcar todos os tênis desta etapa'
-                : 'Selecionar todos os tênis desta etapa'
+                ? isEn
+                  ? 'Unselect all sneakers in this stage'
+                  : 'Desmarcar todos os tênis desta etapa'
+                : isEn
+                  ? 'Select all sneakers in this stage'
+                  : 'Selecionar todos os tênis desta etapa'
             }
           >
             <input
@@ -168,7 +187,7 @@ export function StateTable({
           {selectedInStageCount > 0 && (
             <div className="flex items-center gap-1.5 border border-[#C8FF00]/40 bg-[#C8FF00]/10 px-2.5 py-1 text-xs font-medium text-[#C8FF00]">
               <span className="font-mono tabular-nums">{selectedInStageCount}</span>
-              <span>selecionado(s)</span>
+              <span>{isEn ? 'selected' : 'selecionado(s)'}</span>
               {onStartSelectedInStage && (
                 <button
                   type="button"
@@ -177,7 +196,7 @@ export function StateTable({
                   }
                   className="ml-1.5 bg-[#C8FF00] px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-[#0C0C0D] transition-colors hover:bg-[#d8ff33]"
                 >
-                  Coletar estes
+                  {isEn ? 'Collect these' : 'Coletar estes'}
                 </button>
               )}
             </div>
@@ -186,33 +205,35 @@ export function StateTable({
           {activeCount > 0 && (
             <span className="inline-flex items-center gap-1.5 border border-[#C8FF00]/35 bg-[#C8FF00]/10 px-2.5 py-1 font-mono text-xs text-[#C8FF00]">
               <span className="h-1.5 w-1.5 animate-ping bg-[#C8FF00]" />
-              {activeCount} ativo(s)
+              {activeCount} {isEn ? 'active' : 'ativo(s)'}
             </span>
           )}
 
           {frozenCount > 0 && (
             <span className="inline-flex items-center gap-1.5 border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 font-mono text-xs text-amber-300">
-              {frozenCount} congelado(s)
+              {frozenCount} {isEn ? 'frozen' : 'congelado(s)'}
             </span>
           )}
 
           {failedCount > 0 && (
             <span className="inline-flex items-center gap-1.5 border border-[#FF3B1D]/45 bg-[#FF3B1D]/15 px-2.5 py-1 font-mono text-xs text-[#FF8A75]">
-              {failedCount} falha(s)
+              {failedCount} {isEn ? 'failed' : 'falha(s)'}
             </span>
           )}
 
           {items.length > 0 && (
             <span
               className="hidden border border-white/10 bg-[#0C0C0D] px-2.5 py-1 font-mono text-xs tabular-nums text-[#C8C8D2] md:inline-flex"
-              title="Média de conclusão desta etapa"
+              title={isEn ? 'Average completion in this stage' : 'Média de conclusão desta etapa'}
             >
-              Média {avgStagePct}% · Falta {Math.max(0, 100 - avgStagePct)}%
+              {isEn
+                ? `Avg ${avgStagePct}% · ${Math.max(0, 100 - avgStagePct)}% left`
+                : `Média ${avgStagePct}% · Falta ${Math.max(0, 100 - avgStagePct)}%`}
             </span>
           )}
 
           <span className="border border-white/15 bg-[#0C0C0D] px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-[#F4F4F0]">
-            {items.length} {items.length === 1 ? 'tênis' : 'tênis'}
+            {items.length} {isEn ? (items.length === 1 ? 'sneaker' : 'sneakers') : 'tênis'}
           </span>
 
           <button
@@ -221,7 +242,7 @@ export function StateTable({
             aria-expanded={!minimized}
             className="inline-flex items-center gap-1.5 border border-white/15 bg-[#0C0C0D] px-3 py-1 text-xs font-medium text-[#D8D8DF] transition-colors hover:border-white/35 hover:text-white"
           >
-            <span>{minimized ? 'Expandir' : 'Minimizar'}</span>
+            <span>{minimized ? (isEn ? 'Expand' : 'Expandir') : isEn ? 'Minimize' : 'Minimizar'}</span>
             <svg
               className={`h-3.5 w-3.5 transition-transform duration-200 ${
                 minimized ? '-rotate-90' : 'rotate-0'
@@ -244,27 +265,42 @@ export function StateTable({
       {minimized ? (
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#0E0E11] px-5 py-2.5 text-xs text-[#8E8E98]">
           <span>
-            Tabela minimizada —{' '}
-            <strong className="font-mono text-[#D8D8DF]">{items.length}</strong> tênis nesta etapa
-            {nextStageTitle ? ` (próximo destino: ${nextStageTitle})` : ''}.
+            {isEn ? (
+              <>
+                Table minimized —{' '}
+                <strong className="font-mono text-[#D8D8DF]">{items.length}</strong> sneaker(s) in
+                this stage
+                {nextStageTitle ? ` (next destination: ${nextStageTitle})` : ''}.
+              </>
+            ) : (
+              <>
+                Tabela minimizada —{' '}
+                <strong className="font-mono text-[#D8D8DF]">{items.length}</strong> tênis nesta
+                etapa
+                {nextStageTitle ? ` (próximo destino: ${nextStageTitle})` : ''}.
+              </>
+            )}
           </span>
           <button
             type="button"
             onClick={onToggleMinimize}
             className="font-mono text-xs text-[#C8FF00] underline-offset-4 hover:underline"
           >
-            Mostrar linhas
+            {isEn ? 'Show rows' : 'Mostrar linhas'}
           </button>
         </div>
       ) : items.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-1 bg-[#0E0E11] px-6 py-8 text-center">
           <p className="text-xs font-medium text-[#8E8E98]">
-            Nenhum tênis estacionado em {title}.
+            {isEn
+              ? `No sneakers parked in ${title}.`
+              : `Nenhum tênis estacionado em ${title}.`}
           </p>
           {nextStageTitle && (
             <p className="font-mono text-[11px] text-[#666670]">
-              Assim que um tênis atingir 100% da etapa anterior, ele migrará automaticamente para
-              cá.
+              {isEn
+                ? 'As soon as a sneaker reaches 100% of the previous stage, it will migrate here automatically.'
+                : 'Assim que um tênis atingir 100% da etapa anterior, ele migrará automaticamente para cá.'}
             </p>
           )}
         </div>
@@ -273,14 +309,22 @@ export function StateTable({
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-white/10 bg-[#0C0C0D] font-mono text-[11px] uppercase tracking-wider text-[#8E8E98]">
-                <th className="w-11 px-4 py-3 text-center">Sel.</th>
-                <th className="px-4 py-3">Tênis / Identificação</th>
-                <th className="px-4 py-3">Status & Estado Operacional</th>
-                <th className="min-w-72 px-4 py-3">
-                  Progresso da Etapa · Quanto Falta p/ Próxima
+                <th className="w-11 px-4 py-3 text-center">{isEn ? 'Sel.' : 'Sel.'}</th>
+                <th className="px-4 py-3">{isEn ? 'Sneaker / ID' : 'Tênis / Identificação'}</th>
+                <th className="px-4 py-3">
+                  {isEn ? 'Status & Operational State' : 'Status & Estado Operacional'}
                 </th>
-                <th className="px-4 py-3">Telemetria / Diagnóstico</th>
-                <th className="px-4 py-3 text-right">Ações Individuais</th>
+                <th className="min-w-72 px-4 py-3">
+                  {isEn
+                    ? 'Stage Progress · Remaining to Next'
+                    : 'Progresso da Etapa · Quanto Falta p/ Próxima'}
+                </th>
+                <th className="px-4 py-3">
+                  {isEn ? 'Telemetry / Diagnostics' : 'Telemetria / Diagnóstico'}
+                </th>
+                <th className="px-4 py-3 text-right">
+                  {isEn ? 'Item Actions' : 'Ações Individuais'}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/8">
@@ -295,14 +339,17 @@ export function StateTable({
                   (item.vectorization_attempts || 0)
 
                 const { stagePct, remainingPct, globalPct, nextLabel, substepText } =
-                  computeStageProgress(item, stageNumber)
+                  computeStageProgress(item, stageNumber, lang)
 
                 const isActive = ACTIVE_STATUSES.has(item.status) && !item.paused
                 const isFailed = item.status?.endsWith('_failed')
-                const badgeMeta = STATUS_BADGE_META[item.status] || {
-                  label: item.status,
-                  tone: 'border-white/15 bg-white/5 text-[#D8D8DF]',
-                }
+                const rawMeta = STATUS_BADGE_META[item.status]
+                const badgeMeta = rawMeta
+                  ? { label: isEn ? rawMeta.en : rawMeta.pt, tone: rawMeta.tone }
+                  : {
+                      label: item.status,
+                      tone: 'border-white/15 bg-white/5 text-[#D8D8DF]',
+                    }
 
                 const barColor = item.paused
                   ? 'bg-amber-400'
@@ -374,14 +421,14 @@ export function StateTable({
                             <span className="font-semibold text-[#F4F4F0]">{item.name}</span>
                             {isFocused && (
                               <span className="border border-[#C8FF00]/50 bg-[#C8FF00]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-[#C8FF00]">
-                                Evento Ao Vivo
+                                {isEn ? 'Live Event' : 'Evento Ao Vivo'}
                               </span>
                             )}
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#8E8E98]">
                             <span>
                               {[item.brand, item.category].filter(Boolean).join(' · ') ||
-                                'Calçado Esportivo'}
+                                (isEn ? 'Running Footwear' : 'Calçado Esportivo')}
                             </span>
                             {item.price && <span>· {item.price}</span>}
                             <span className="text-[#666672]">#{item.id.slice(-6)}</span>
@@ -405,9 +452,12 @@ export function StateTable({
                         {item.paused && (
                           <span
                             className="inline-flex items-center gap-1 border border-amber-400/45 bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-300"
-                            title={item.paused_reason || 'Processo congelado pelo operador'}
+                            title={
+                              item.paused_reason ||
+                              (isEn ? 'Frozen by operator' : 'Processo congelado pelo operador')
+                            }
                           >
-                            Congelado
+                            {isEn ? 'Frozen' : 'Congelado'}
                           </span>
                         )}
                       </div>
@@ -425,7 +475,9 @@ export function StateTable({
                           <span className="font-mono text-sm font-bold tabular-nums text-[#F4F4F0]">
                             {stagePct}%
                           </span>
-                          <span className="text-[11px] text-[#9A9AA4]">desta etapa</span>
+                          <span className="text-[11px] text-[#9A9AA4]">
+                            {isEn ? 'of stage' : 'desta etapa'}
+                          </span>
                         </div>
 
                         <span
@@ -436,8 +488,12 @@ export function StateTable({
                           }`}
                         >
                           {remainingPct === 0
-                            ? '100% Concluído'
-                            : `Falta ${remainingPct}% p/ ${nextLabel}`}
+                            ? isEn
+                              ? '100% Complete'
+                              : '100% Concluído'
+                            : isEn
+                              ? `${remainingPct}% left to ${nextLabel}`
+                              : `Falta ${remainingPct}% p/ ${nextLabel}`}
                         </span>
                       </div>
 
@@ -454,7 +510,7 @@ export function StateTable({
                           {substepText}
                         </span>
                         <span className="shrink-0 font-mono tabular-nums text-[#6E6E78]">
-                          Global: {globalPct}%
+                          {isEn ? 'Overall' : 'Global'}: {globalPct}%
                         </span>
                       </div>
                     </td>
@@ -462,10 +518,12 @@ export function StateTable({
                     {/* Coluna 5: Telemetria / Evidências / Tentativas / Erro */}
                     <td className="max-w-xs px-4 py-3.5 align-middle">
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#C8C8D2]">
-                        <span>Tentativas: {totalAttempts}/3</span>
+                        <span>
+                          {isEn ? 'Attempts' : 'Tentativas'}: {totalAttempts}/3
+                        </span>
                         {item.source_count > 0 && (
                           <span className="border border-emerald-400/30 bg-emerald-400/10 px-1.5 py-0.5 text-emerald-300">
-                            {item.source_count} evidência(s)
+                            {item.source_count} {isEn ? 'source(s)' : 'evidência(s)'}
                           </span>
                         )}
                       </div>
@@ -477,7 +535,9 @@ export function StateTable({
                           {item.last_error}
                         </p>
                       ) : (
-                        <p className="mt-1 text-[11px] text-[#6E6E78]">Sem alertas registrados</p>
+                        <p className="mt-1 text-[11px] text-[#6E6E78]">
+                          {isEn ? 'No alerts recorded' : 'Sem alertas registrados'}
+                        </p>
                       )}
                     </td>
 
@@ -491,7 +551,7 @@ export function StateTable({
                             onClick={() => onResume?.(item)}
                             className="border border-emerald-400/40 bg-emerald-400/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-400/25 disabled:opacity-40"
                           >
-                            Descongelar
+                            {isEn ? 'Unfreeze' : 'Descongelar'}
                           </button>
                         ) : (
                           <button
@@ -500,14 +560,18 @@ export function StateTable({
                             onClick={() => onPause?.(item)}
                             className="border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-400/25 disabled:opacity-40"
                           >
-                            Congelar
+                            {isEn ? 'Freeze' : 'Congelar'}
                           </button>
                         )}
 
                         {targets.length > 0 && (
                           <div className="flex items-center gap-1">
                             <select
-                              aria-label={`Escolher etapa de rollback para ${item.name}`}
+                              aria-label={
+                                isEn
+                                  ? `Choose rollback stage for ${item.name}`
+                                  : `Escolher etapa de rollback para ${item.name}`
+                              }
                               disabled={isBusy}
                               value={selectedTargets[item.id] || targets[0]}
                               onChange={(e) =>
@@ -520,7 +584,7 @@ export function StateTable({
                             >
                               {targets.map((target) => (
                                 <option key={target} value={target}>
-                                  {STAGE_TARGET_LABELS[target] || target}
+                                  {stageTargetLabels[target] || target}
                                 </option>
                               ))}
                             </select>
