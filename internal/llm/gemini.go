@@ -923,3 +923,134 @@ func (g *GeminiProvider) generateContentWithRetry(ctx context.Context, userPromp
 	}
 	return nil, lastErr
 }
+
+type discoveryResponsePayload struct {
+	Sneakers []DiscoveredSneakerCandidate `json:"sneakers"`
+}
+
+// DiscoverNewSneakers solicita ao Gemini modelos inéditos de tênis de corrida com base em resultados web e lista de exclusão.
+func (g *GeminiProvider) DiscoverNewSneakers(ctx context.Context, limit int, existingNames []string, webSnippets []string, topic string) ([]DiscoveredSneakerCandidate, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+	if limit <= 0 {
+		limit = 5
+	}
+
+	sysPrompt := "Você é um curador especialista em tênis de corrida e engenharia esportiva. " +
+		"Retorne exclusivamente modelos reais e comercializados de tênis de corrida em JSON estruturado, " +
+		"sem repetir nenhum modelo já presente na lista de exclusão."
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("Sugira %d novos modelos reais de tênis de corrida", limit))
+	if trimmed := strings.TrimSpace(topic); trimmed != "" {
+		sb.WriteString(fmt.Sprintf(" com foco em: %s", trimmed))
+	}
+	sb.WriteString(".\n")
+	if len(existingNames) > 0 {
+		maxExclude := len(existingNames)
+		if maxExclude > 120 {
+			maxExclude = 120
+		}
+		sb.WriteString("NÃO repita nenhum destes modelos já catalogados:\n- ")
+		sb.WriteString(strings.Join(existingNames[:maxExclude], "\n- "))
+		sb.WriteString("\n\n")
+	}
+	if len(webSnippets) > 0 {
+		sb.WriteString("Referências recentes encontradas na web:\n")
+		for _, snip := range webSnippets {
+			sb.WriteString("- ")
+			sb.WriteString(snip)
+			sb.WriteString("\n")
+		}
+	}
+
+	minItems := int64(1)
+	minLen := int64(2)
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"sneakers": {
+					Type:        genai.TypeArray,
+					Description: "Lista de novos modelos de tênis de corrida descobertos",
+					MinItems:    &minItems,
+					Items: &genai.Schema{
+						Type: genai.TypeObject,
+						Properties: map[string]*genai.Schema{
+							"name": {
+								Type:      genai.TypeString,
+								MinLength: &minLen,
+							},
+							"brand": {
+								Type:      genai.TypeString,
+								MinLength: &minLen,
+							},
+							"category": {
+								Type:      genai.TypeString,
+								MinLength: &minLen,
+							},
+							"price": {
+								Type: genai.TypeString,
+							},
+							"url": {
+								Type: genai.TypeString,
+							},
+						},
+						Required: []string{"name", "brand", "category"},
+					},
+				},
+			},
+			Required: []string{"sneakers"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, sb.String(), config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na chamada ao Gemini para descoberta: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini")
+	}
+
+	return ParseDiscoveredSneakersResponse(resp.Text())
+}
+
+// ParseDiscoveredSneakersResponse valida e extrai a lista de tênis descobertos do JSON retornado pelo LLM.
+func ParseDiscoveredSneakersResponse(rawJSON string) ([]DiscoveredSneakerCandidate, error) {
+	cleaned := strings.TrimSpace(rawJSON)
+	if cleaned == "" {
+		return nil, fmt.Errorf("resposta vazia do LLM")
+	}
+	var payload discoveryResponsePayload
+	if err := json.Unmarshal([]byte(cleaned), &payload); err != nil {
+		return nil, fmt.Errorf("JSON inválido retornado pelo LLM: %w", err)
+	}
+	out := make([]DiscoveredSneakerCandidate, 0, len(payload.Sneakers))
+	for _, item := range payload.Sneakers {
+		name := strings.TrimSpace(item.Name)
+		brand := strings.TrimSpace(item.Brand)
+		cat := strings.TrimSpace(item.Category)
+		if name == "" || brand == "" {
+			continue
+		}
+		if cat == "" {
+			cat = "Running"
+		}
+		out = append(out, DiscoveredSneakerCandidate{
+			Name:     name,
+			Brand:    brand,
+			Category: cat,
+			Price:    strings.TrimSpace(item.Price),
+			URL:      strings.TrimSpace(item.URL),
+		})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("nenhum candidato válido retornado pelo LLM")
+	}
+	return out, nil
+}

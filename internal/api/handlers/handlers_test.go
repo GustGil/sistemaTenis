@@ -11,6 +11,7 @@ import (
 	"sistemaTenis/internal/api/middleware"
 	"sistemaTenis/internal/auth"
 	"sistemaTenis/internal/care"
+	"sistemaTenis/internal/discovery"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/pipeline"
 	"sistemaTenis/internal/product"
@@ -785,5 +786,61 @@ func TestPipelineHandler_SelectiveStartWithSneakerIDs(t *testing.T) {
 	}
 	if !repo.byID[otherActiveID].Paused {
 		t.Fatal("expected unselected active sneaker to be paused/frozen")
+	}
+}
+
+type mockDiscoveryRunner struct {
+	lastLimit int
+	lastTopic string
+	result    discovery.Result
+}
+
+func (m *mockDiscoveryRunner) Discover(_ context.Context, limit int, topic string) (discovery.Result, error) {
+	m.lastLimit = limit
+	m.lastTopic = topic
+	return m.result, nil
+}
+
+func TestPipelineHandlerDiscover(t *testing.T) {
+	ctrl := pipeline.NewController(nil, nil)
+	h := NewPipelineHandler(ctrl, nil, nil)
+	mock := &mockDiscoveryRunner{
+		result: discovery.Result{
+			Requested:       4,
+			Discovered:      1,
+			SkippedExisting: 1,
+			Items: []models.Tenis{
+				{
+					ID:       bson.NewObjectID(),
+					Name:     "Asics Superblast 2",
+					Brand:    "Asics",
+					Category: "Running",
+					Status:   models.StatusPending,
+				},
+			},
+		},
+	}
+	h.SetDiscoveryService(mock)
+	r := api.NewRouter(api.RouterConfig{Registrars: []api.RouteRegistrar{h}})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/pipeline/discover", strings.NewReader(`{"limit":4,"topic":"Asics"}`))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on discover, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if mock.lastLimit != 4 || mock.lastTopic != "Asics" {
+		t.Fatalf("unexpected discover args: limit=%d topic=%q", mock.lastLimit, mock.lastTopic)
+	}
+	if !strings.Contains(rec.Body.String(), "Asics Superblast 2") {
+		t.Fatalf("expected discovered sneaker in response, got %s", rec.Body.String())
+	}
+
+	// Valida limite acima do máximo (20)
+	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/pipeline/discover", strings.NewReader(`{"limit":99}`))
+	badRec := httptest.NewRecorder()
+	r.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for limit > 20, got %d", badRec.Code)
 	}
 }

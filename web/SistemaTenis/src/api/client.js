@@ -115,6 +115,16 @@ export function stopPipeline() {
   return request('/pipeline/stop', { method: 'POST' })
 }
 
+export function discoverSneakers(limit = 5, topic = '') {
+  return request('/pipeline/discover', {
+    method: 'POST',
+    body: JSON.stringify({
+      limit: Number(limit) || 5,
+      topic: String(topic || '').trim(),
+    }),
+  })
+}
+
 export function pauseSneaker(id, reason = 'Pausado manualmente pelo operador') {
   return request(`/pipeline/sneakers/${encodeURIComponent(id)}/pause`, {
     method: 'POST',

@@ -13,6 +13,7 @@ import (
 	"sistemaTenis/internal/auth"
 	"sistemaTenis/internal/care"
 	"sistemaTenis/internal/collector"
+	"sistemaTenis/internal/discovery"
 	"sistemaTenis/internal/glossary"
 	"sistemaTenis/internal/llm"
 	"sistemaTenis/internal/models"
@@ -254,6 +255,19 @@ func main() {
 	authHandler := handlers.NewAuthHandler(authService, cookieSecure)
 	sneakerHandler := handlers.NewSneakerHandler(shoeRepo)
 	pipelineHandler := handlers.NewPipelineHandler(pipelineCtrl, shoeRepo, queryRepo)
+	if geminiProvider != nil {
+		discoverySvc, err := discovery.NewService(
+			shoeRepo,
+			searchProvider,
+			geminiProvider,
+			controllerEmitter{emit: pipelineCtrl.Emit},
+		)
+		if err != nil {
+			log.Printf("[API] aviso ao inicializar Discovery Service: %v", err)
+		} else {
+			pipelineHandler.SetDiscoveryService(discoverySvc)
+		}
+	}
 	careHandler := handlers.NewCareHandler(careService)
 	chatHandler := handlers.NewChatHandler(chatRecommender)
 

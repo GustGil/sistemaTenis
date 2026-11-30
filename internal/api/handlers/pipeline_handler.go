@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"sistemaTenis/internal/api"
+	"sistemaTenis/internal/discovery"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/pipeline"
 	"sistemaTenis/internal/product"
@@ -128,11 +129,17 @@ func toPipelineSneakerItem(s models.Tenis) PipelineSneakerItem {
 	}
 }
 
-// PipelineHandler expõe controles idempotentes start/stop, visão por estado e streaming SSE do pipeline.
+// DiscoveryRunner abstrai a execução da etapa de descoberta de novos tênis.
+type DiscoveryRunner interface {
+	Discover(ctx context.Context, limit int, topic string) (discovery.Result, error)
+}
+
+// PipelineHandler expõe controles idempotentes start/stop, visão por estado, descoberta e streaming SSE do pipeline.
 type PipelineHandler struct {
-	ctrl      *pipeline.Controller
-	shoeRepo  product.ShoeRepository
-	queryRepo queryStorage.QueryRepository
+	ctrl         *pipeline.Controller
+	shoeRepo     product.ShoeRepository
+	queryRepo    queryStorage.QueryRepository
+	discoverySvc DiscoveryRunner
 }
 
 // NewPipelineHandler cria o handler de controle operacional do pipeline.
@@ -144,11 +151,19 @@ func NewPipelineHandler(ctrl *pipeline.Controller, shoeRepo product.ShoeReposito
 	}
 }
 
+// SetDiscoveryService injeta o serviço de descoberta de novos tênis (Etapa 01).
+func (h *PipelineHandler) SetDiscoveryService(svc DiscoveryRunner) {
+	if h != nil {
+		h.discoverySvc = svc
+	}
+}
+
 // RegisterRoutes registra todas as rotas operacionais do pipeline no grupo admin.
 func (h *PipelineHandler) RegisterRoutes(_, _, admin *gin.RouterGroup) {
 	p := admin.Group("/pipeline")
 	p.POST("/start", h.Start)
 	p.POST("/stop", h.Stop)
+	p.POST("/discover", h.Discover)
 	p.GET("/status", h.Status)
 	p.GET("/events", h.Events)
 	p.GET("/sneakers", h.ListSneakers)
@@ -365,6 +380,57 @@ func (h *PipelineHandler) Start(c *gin.Context) {
 
 	res := h.ctrl.Start(context.Background())
 	api.RespondSuccess(c, http.StatusOK, res)
+}
+
+type discoverRequest struct {
+	Limit int    `json:"limit"`
+	Topic string `json:"topic"`
+}
+
+type discoverResponse struct {
+	Requested       int                   `json:"requested"`
+	Discovered      int                   `json:"discovered"`
+	SkippedExisting int                   `json:"skipped_existing"`
+	Items           []PipelineSneakerItem `json:"items"`
+}
+
+// Discover executa a busca e cadastro de novos tênis inéditos na Etapa 01 (status pending).
+func (h *PipelineHandler) Discover(c *gin.Context) {
+	if h.discoverySvc == nil {
+		api.RespondError(c, http.StatusServiceUnavailable, "DISCOVERY_UNAVAILABLE", "serviço de descoberta não configurado (verifique GEMINI_API_KEY)")
+		return
+	}
+
+	var req discoverRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		api.RespondError(c, http.StatusBadRequest, "INVALID_PAYLOAD", "payload inválido para descoberta de tênis")
+		return
+	}
+	if req.Limit <= 0 {
+		req.Limit = discovery.DefaultLimit
+	}
+	if req.Limit > discovery.MaxDiscoveryLimit {
+		api.RespondError(c, http.StatusBadRequest, "INVALID_LIMIT", "quantidade máxima por descoberta é 20 tênis")
+		return
+	}
+
+	res, err := h.discoverySvc.Discover(c.Request.Context(), req.Limit, req.Topic)
+	if err != nil {
+		api.RespondError(c, http.StatusBadGateway, "DISCOVERY_FAILED", err.Error())
+		return
+	}
+
+	items := make([]PipelineSneakerItem, 0, len(res.Items))
+	for _, s := range res.Items {
+		items = append(items, toPipelineSneakerItem(s))
+	}
+
+	api.RespondSuccess(c, http.StatusOK, discoverResponse{
+		Requested:       res.Requested,
+		Discovered:      res.Discovered,
+		SkippedExisting: res.SkippedExisting,
+		Items:           items,
+	})
 }
 
 // Stop solicita parada graciosa do pipeline de forma idempotente.
