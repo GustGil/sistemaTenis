@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  discoverSneakers,
   getPipelineSneakers,
   getPipelineStatus,
   pauseSneaker,
@@ -161,6 +162,9 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
   const [busyIds, setBusyIds] = useState(() => new Set())
   const [focusedId, setFocusedId] = useState('')
   const [globalBusy, setGlobalBusy] = useState(false)
+  const [discoverLimit, setDiscoverLimit] = useState(5)
+  const [discoverTopic, setDiscoverTopic] = useState('')
+  const [discovering, setDiscovering] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [actionNotice, setActionNotice] = useState('')
 
@@ -508,6 +512,30 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
       setErrorMsg(err.message)
     } finally {
       setGlobalBusy(false)
+    }
+  }
+
+  const handleDiscoverNew = async (e) => {
+    e?.preventDefault?.()
+    const safeLimit = Math.max(1, Math.min(20, Number(discoverLimit) || 5))
+    setDiscovering(true)
+    setActionNotice('')
+    setErrorMsg('')
+    try {
+      const res = await discoverSneakers(safeLimit, discoverTopic)
+      await refreshBoard()
+      setMinimizedStages((prev) => ({ ...prev, stage_1: false }))
+      const count = res?.discovered ?? 0
+      const skipped = res?.skipped_existing ?? 0
+      setActionNotice(
+        count > 0
+          ? `${count} novo(s) tênis descoberto(s) e adicionado(s) à Etapa 01${skipped > 0 ? ` (${skipped} já existiam no catálogo)` : ''}.`
+          : 'Nenhum novo modelo inédito encontrado nesta busca. Tente outro tema/marca ou aumente a quantidade.'
+      )
+    } catch (err) {
+      setErrorMsg(err.message)
+    } finally {
+      setDiscovering(false)
     }
   }
 
@@ -1129,27 +1157,111 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
         ) : activeView === 'active_pipeline' ? (
           <div className="space-y-5">
             {ACTIVE_STAGE_DEFINITIONS.map((def) => (
-              <StateTable
-                key={def.key}
-                stageNumber={def.stageNumber}
-                code={def.code}
-                title={def.title}
-                subtitle={def.subtitle}
-                nextStageTitle={def.nextStageTitle}
-                accentColor={def.accentColor}
-                items={stageBuckets[def.key] || []}
-                minimized={Boolean(minimizedStages[def.key])}
-                onToggleMinimize={() => toggleMinimizeStage(def.key)}
-                selectedIds={selectedIds}
-                onToggleSelectOne={handleToggleSelectOne}
-                onToggleSelectStage={handleToggleSelectStage}
-                busyIds={busyIds}
-                focusedId={focusedId}
-                onPause={handlePauseOne}
-                onResume={handleResumeOne}
-                onRollback={handleRollbackOne}
-                onStartSelectedInStage={handleStartSelectedOnly}
-              />
+              <div key={def.key} className="space-y-2">
+                {def.key === 'stage_1' && (
+                  <form
+                    onSubmit={handleDiscoverNew}
+                    className="flex flex-wrap items-end justify-between gap-4 border border-white/15 bg-[#121215] px-4 py-3.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#C8FF00]">
+                        ETAPA 01 · DESCOBERTA DE NOVOS TÊNIS
+                      </div>
+                      <p className="mt-0.5 text-xs text-[#9A9AA4]">
+                        Busque novos modelos inéditos na web e envie diretamente para a Etapa 01/05.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-end gap-2.5">
+                      <div>
+                        <label
+                          htmlFor="discover-topic"
+                          className="block font-mono text-[10px] uppercase tracking-wider text-[#8E8E98]"
+                        >
+                          Marca / Foco (opcional)
+                        </label>
+                        <input
+                          id="discover-topic"
+                          type="text"
+                          value={discoverTopic}
+                          onChange={(e) => setDiscoverTopic(e.target.value)}
+                          placeholder="Ex.: Asics, Hoka, trilha..."
+                          disabled={discovering}
+                          className="mt-1 w-44 border border-white/15 bg-[#0C0C0D] px-3 py-1.5 text-xs text-[#F4F4F0] placeholder-[#6E6E78] focus:border-[#C8FF00] focus:outline-none disabled:opacity-50"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="discover-limit"
+                          className="block font-mono text-[10px] uppercase tracking-wider text-[#8E8E98]"
+                        >
+                          Quantidade (1–20)
+                        </label>
+                        <div className="mt-1 flex items-center gap-1">
+                          {[3, 5, 10].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              disabled={discovering}
+                              onClick={() => setDiscoverLimit(preset)}
+                              className={`border px-2 py-1.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                                Number(discoverLimit) === preset
+                                  ? 'border-[#C8FF00] bg-[#C8FF00]/15 text-[#C8FF00]'
+                                  : 'border-white/15 bg-[#0C0C0D] text-[#9A9AA4] hover:text-white'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                          <input
+                            id="discover-limit"
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={discoverLimit}
+                            onChange={(e) => setDiscoverLimit(e.target.value)}
+                            disabled={discovering}
+                            aria-label="Quantidade de novos tênis para descobrir"
+                            className="w-16 border border-white/15 bg-[#0C0C0D] px-2.5 py-1.5 text-center font-mono text-xs font-bold tabular-nums text-[#F4F4F0] focus:border-[#C8FF00] focus:outline-none disabled:opacity-50"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={discovering}
+                        className="border border-[#C8FF00] bg-[#C8FF00] px-4 py-2 font-mono text-xs font-extrabold uppercase tracking-wider text-[#0C0C0D] transition-colors hover:bg-[#B8EC00] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {discovering
+                          ? 'Descobrindo...'
+                          : `Descobrir +${Math.max(1, Math.min(20, Number(discoverLimit) || 5))} Tênis`}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <StateTable
+                  stageNumber={def.stageNumber}
+                  code={def.code}
+                  title={def.title}
+                  subtitle={def.subtitle}
+                  nextStageTitle={def.nextStageTitle}
+                  accentColor={def.accentColor}
+                  items={stageBuckets[def.key] || []}
+                  minimized={Boolean(minimizedStages[def.key])}
+                  onToggleMinimize={() => toggleMinimizeStage(def.key)}
+                  selectedIds={selectedIds}
+                  onToggleSelectOne={handleToggleSelectOne}
+                  onToggleSelectStage={handleToggleSelectStage}
+                  busyIds={busyIds}
+                  focusedId={focusedId}
+                  onPause={handlePauseOne}
+                  onResume={handleResumeOne}
+                  onRollback={handleRollbackOne}
+                  onStartSelectedInStage={handleStartSelectedOnly}
+                />
+              </div>
             ))}
           </div>
         ) : (

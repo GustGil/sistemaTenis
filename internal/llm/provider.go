@@ -42,3 +42,17 @@ type EmbeddingProvider interface {
 type RecommendationLLM interface {
 	RecommendSneakers(ctx context.Context, query string, candidates []models.Tenis, glossary []models.TechnologyGlossaryEntry) (*models.RecommendationSynthesis, error)
 }
+
+// DiscoveredSneakerCandidate representa um novo modelo de tênis sugerido na etapa de descoberta.
+type DiscoveredSneakerCandidate struct {
+	Name     string `json:"name"`
+	Brand    string `json:"brand"`
+	Category string `json:"category"`
+	Price    string `json:"price,omitempty"`
+	URL      string `json:"url,omitempty"`
+}
+
+// DiscoveryLLM define o contrato para descoberta estruturada de novos tênis de corrida.
+type DiscoveryLLM interface {
+	DiscoverNewSneakers(ctx context.Context, limit int, existingNames []string, webSnippets []string, topic string) ([]DiscoveredSneakerCandidate, error)
+}
