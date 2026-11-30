@@ -130,5 +130,14 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     steps:
-      - name: Trigger Render Deploy
-        run: curl -f -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+      - name: Trigger Render API Deploy
+        if: env.DEPLOY_WEBHOOK_URL != ''
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+        run: curl -f -X POST "$DEPLOY_WEBHOOK_URL"
+
+      - name: Trigger Render Web Deploy
+        if: env.DEPLOY_WEB_WEBHOOK_URL != ''
+        env:
+          DEPLOY_WEB_WEBHOOK_URL: ${{ secrets.DEPLOY_WEB_WEBHOOK_URL }}
+        run: curl -f -X POST "$DEPLOY_WEB_WEBHOOK_URL"
