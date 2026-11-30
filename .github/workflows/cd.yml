@@ -110,14 +110,20 @@ jobs:
             docker compose -f docker-compose.prod.yml up -d --remove-orphans
             docker image prune -f
 
-      - name: Trigger PaaS Deploy Webhook
+      - name: Trigger PaaS Deploy Webhook (API)
         if: ${{ secrets.DEPLOY_WEBHOOK_URL != '' }}
         env:
           WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
         run: curl -fsS -X POST "$WEBHOOK_URL"
 
+      - name: Trigger PaaS Deploy Webhook (Web)
+        if: ${{ secrets.DEPLOY_WEB_WEBHOOK_URL != '' }}
+        env:
+          WEBHOOK_WEB_URL: ${{ secrets.DEPLOY_WEB_WEBHOOK_URL }}
+        run: curl -fsS -X POST "$WEBHOOK_WEB_URL"
+
       - name: GHCR Publication Summary (No deploy target configured yet)
-        if: ${{ secrets.VPS_HOST == '' && secrets.DEPLOY_WEBHOOK_URL == '' }}
+        if: ${{ secrets.VPS_HOST == '' && secrets.DEPLOY_WEBHOOK_URL == '' && secrets.DEPLOY_WEB_WEBHOOK_URL == '' }}
         run: |
           echo "Imagens publicadas no GHCR com sucesso."
           echo "Para ativar o deploy automático, configure VPS_HOST/VPS_USER/VPS_SSH_KEY ou DEPLOY_WEBHOOK_URL nos Secrets do repositório."
