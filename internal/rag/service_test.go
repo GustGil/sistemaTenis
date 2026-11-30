@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/product"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 
 type fakeRAGShoeRepo struct {
 	candidates    []models.Tenis
+	boardFallback []models.Tenis
 	err           error
 	lastFilter    product.SneakerFilter
 	lastLimit     int
@@ -87,7 +89,7 @@ func (f *fakeRAGShoeRepo) RollbackVectorization(context.Context, bson.ObjectID, 
 	return "", nil
 }
 func (f *fakeRAGShoeRepo) ListPipelineBoard(context.Context) ([]models.Tenis, error) {
-	return nil, nil
+	return f.boardFallback, nil
 }
 func (f *fakeRAGShoeRepo) SetPaused(context.Context, bson.ObjectID, bool, string) (*models.Tenis, error) {
 	f.mutationCalls.Add(1)
@@ -249,6 +251,9 @@ func TestService_Recommend_SuccessAntiHallucinationAndIdempotent(t *testing.T) {
 	if res1.Answer != res2.Answer || len(res1.Recommendations) != 1 {
 		t.Fatalf("expected deterministic 1 valid recommendation, got %+v", res1)
 	}
+	if recommender.calls.Load() != 1 {
+		t.Fatalf("expected idempotent cache to avoid duplicate LLM calls (want 1, got %d)", recommender.calls.Load())
+	}
 	if res1.Recommendations[0].Sneaker.ID != id1 {
 		t.Fatalf("expected hydrated sneaker %s, got %s", id1.Hex(), res1.Recommendations[0].Sneaker.ID.Hex())
 	}
@@ -284,4 +289,143 @@ func TestService_Recommend_ZeroCandidatesSkipsLLMAndResilientGlossary(t *testing
 	if shoeRepo.vectorCalls.Load() != 1 {
 		t.Fatalf("expected VectorSearch not to be called for invalid vector, got %d", shoeRepo.vectorCalls.Load())
 	}
+}
+
+func TestService_Recommend_NormalizesIDsAndFallbacksWhenLLMOmittedRecs(t *testing.T) {
+	id1 := bson.NewObjectID()
+	id2 := bson.NewObjectID()
+
+	shoeRepo := &fakeRAGShoeRepo{
+		candidates: []models.Tenis{
+			{
+				ID:       id1,
+				Name:     "Nike Pegasus 41",
+				Brand:    "Nike",
+				Category: "Corrida",
+				Status:   models.StatusVectorized,
+				Ratings:  &models.Ratings{Cushioning: 88, Grip: 82, Comfort: 86, Weight: 78, Durability: 85},
+			},
+			{
+				ID:       id2,
+				Name:     "Asics Novablast 4",
+				Brand:    "Asics",
+				Category: "Corrida",
+				Status:   models.StatusVectorized,
+			},
+		},
+	}
+	glossaryRepo := &fakeRAGGlossaryRepo{}
+	embedder := &fakeEmbedder{}
+
+	t.Run("normalizes wrapped uppercase ObjectID", func(t *testing.T) {
+		recommender := &fakeRecommender{
+			synthesis: &models.RecommendationSynthesis{
+				Answer: "Nike Pegasus 41 recomendado.",
+				Recommendations: []models.RecommendationItem{
+					{SneakerID: `ObjectID("` + strings.ToUpper(id1.Hex()) + `")`, Justification: "Ótimo amortecimento."},
+				},
+			},
+		}
+		svc, err := NewService(shoeRepo, glossaryRepo, embedder, recommender)
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		ctx := WithIdempotencyKey(context.Background(), "key-wrapped-id")
+		res, err := svc.Recommend(ctx, RecommendInput{Message: "tênis macio para asfalto"})
+		if err != nil {
+			t.Fatalf("Recommend failed: %v", err)
+		}
+		if len(res.Recommendations) != 1 || res.Recommendations[0].Sneaker.ID != id1 {
+			t.Fatalf("expected normalized ObjectID match, got %+v", res.Recommendations)
+		}
+	})
+
+	t.Run("falls back to vector candidates when LLM returns empty recommendations", func(t *testing.T) {
+		recommender := &fakeRecommender{
+			synthesis: &models.RecommendationSynthesis{
+				Answer:          "Análise geral dos modelos disponíveis.",
+				Recommendations: []models.RecommendationItem{},
+			},
+		}
+		svc, err := NewService(shoeRepo, glossaryRepo, embedder, recommender)
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		ctx := WithIdempotencyKey(context.Background(), "key-fallback")
+		res1, err := svc.Recommend(ctx, RecommendInput{Message: "tênis de corrida diário", TopK: 2})
+		if err != nil {
+			t.Fatalf("Recommend failed: %v", err)
+		}
+		res2, err := svc.Recommend(ctx, RecommendInput{Message: "tênis de corrida diário", TopK: 2})
+		if err != nil {
+			t.Fatalf("idempotent retry failed: %v", err)
+		}
+		if len(res1.Recommendations) != 2 {
+			t.Fatalf("expected 2 fallback recommendations, got %d", len(res1.Recommendations))
+		}
+		if res1.Recommendations[0].Sneaker.ID != id1 || res1.Recommendations[1].Sneaker.ID != id2 {
+			t.Fatalf("unexpected fallback order: %+v", res1.Recommendations)
+		}
+		if recommender.calls.Load() != 1 || len(res2.Recommendations) != 2 {
+			t.Fatalf("expected 1 LLM call across idempotent retries, got %d", recommender.calls.Load())
+		}
+	})
+
+	t.Run("falls back to pipeline board when vector search returns empty", func(t *testing.T) {
+		fallbackID := bson.NewObjectID()
+		boardRepo := &fakeRAGShoeRepo{
+			candidates: nil,
+			boardFallback: []models.Tenis{
+				{
+					ID:       fallbackID,
+					Name:     "Asics Novablast 5",
+					Brand:    "Asics",
+					Category: "Running",
+					Status:   models.StatusDataFullyCollected,
+				},
+			},
+		}
+		recommender := &fakeRecommender{
+			synthesis: &models.RecommendationSynthesis{
+				Answer: "Asics Novablast 5 é excelente para rodagem longa e macia no asfalto.",
+				Recommendations: []models.RecommendationItem{
+					{SneakerID: fallbackID.Hex(), Justification: "Espuma macia e responsiva."},
+				},
+			},
+		}
+		svc, err := NewService(boardRepo, glossaryRepo, embedder, recommender)
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		res, err := svc.Recommend(context.Background(), RecommendInput{
+			Message: "Quero um tênis leve e macio para corrida longa no asfalto",
+			TopK:    5,
+		})
+		if err != nil {
+			t.Fatalf("Recommend failed: %v", err)
+		}
+		if len(res.Recommendations) != 1 || res.Recommendations[0].Sneaker.ID != fallbackID {
+			t.Fatalf("expected fallback recommendation, got %+v", res.Recommendations)
+		}
+	})
+
+	t.Run("falls back deterministically when LLM synthesis returns 503", func(t *testing.T) {
+		recommender := &fakeRecommender{
+			err: errors.New("Error 503, Status: UNAVAILABLE"),
+		}
+		svc, err := NewService(shoeRepo, glossaryRepo, embedder, recommender)
+		if err != nil {
+			t.Fatalf("NewService failed: %v", err)
+		}
+		res, err := svc.Recommend(context.Background(), RecommendInput{
+			Message: "Quero um tênis macio",
+			TopK:    2,
+		})
+		if err != nil {
+			t.Fatalf("expected fallback without error, got %v", err)
+		}
+		if len(res.Recommendations) != 2 {
+			t.Fatalf("expected 2 fallback recommendations, got %d", len(res.Recommendations))
+		}
+	})
 }
