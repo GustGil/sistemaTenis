@@ -272,6 +272,9 @@ func main() {
 
 	port := strings.TrimSpace(os.Getenv("API_PORT"))
 	if port == "" {
+		port = strings.TrimSpace(os.Getenv("PORT"))
+	}
+	if port == "" {
 		port = "8080"
 	}
 

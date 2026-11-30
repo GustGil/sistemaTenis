@@ -1,7 +1,7 @@
 # ==============================================================================
 # Stage 1: Compilação dos binários Go (API REST/SSE + Workers das Etapas 1 a 5)
 # ==============================================================================
-FROM golang:1.25-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 RUN apk add --no-cache ca-certificates tzdata git
 

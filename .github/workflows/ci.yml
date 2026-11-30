@@ -25,7 +25,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
           cache: true
 
       - name: Run go vet
@@ -98,7 +98,6 @@ jobs:
   security-scan:
     name: Security Scan (Advisory)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -106,10 +105,11 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.26.x"
           cache: true
 
       - name: Run govulncheck
+        continue-on-error: true
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
       - name: Setup Node.js
@@ -120,5 +120,15 @@ jobs:
           cache-dependency-path: web/SistemaTenis/package-lock.json
 
       - name: Run npm audit (high+)
+        continue-on-error: true
         working-directory: web/SistemaTenis
         run: npm audit --audit-level=high
+
+  deploy:
+    name: Deploy to Render
+    needs: [backend-test, frontend-test, docker-verify]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Trigger Render Deploy
+        run: curl -f -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
