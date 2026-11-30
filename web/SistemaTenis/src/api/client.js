@@ -1,24 +1,43 @@
 const API_BASE = '/api/v1'
+const TRANSIENT_GATEWAY_STATUSES = new Set([502, 503, 504])
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 
 async function requestEnvelope(path, options = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-    ...options,
-  })
+  const method = (options.method || 'GET').toUpperCase()
+  const maxAttempts = method === 'GET' ? 3 : 1
 
-  const payload = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    const message = payload?.error?.message || `Erro HTTP ${response.status}`
-    const err = new Error(message)
-    err.status = response.status
-    err.code = payload?.error?.code
-    throw err
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const response = await fetch(`${API_BASE}${path}`, {
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+      ...options,
+    })
+
+    if (TRANSIENT_GATEWAY_STATUSES.has(response.status) && attempt < maxAttempts) {
+      await sleep(2000 * attempt)
+      continue
+    }
+
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const message =
+        payload?.error?.message ||
+        (TRANSIENT_GATEWAY_STATUSES.has(response.status)
+          ? `Servidor inicializando no Render (HTTP ${response.status}). Aguarde alguns segundos e tente novamente.`
+          : `Erro HTTP ${response.status}`)
+      const err = new Error(message)
+      err.status = response.status
+      err.code = payload?.error?.code
+      throw err
+    }
+    return payload
   }
-  return payload
 }
 
 async function request(path, options = {}) {
