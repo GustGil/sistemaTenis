@@ -20,6 +20,9 @@ RUN apk add --no-cache wget
 
 ENV API_UPSTREAM=http://api:8080
 
+RUN printf '#!/bin/sh\nexport DNS_RESOLVER=$(awk '\''/^nameserver/ && $2 ~ /^[0-9.]+$/ {print $2}'\'' /etc/resolv.conf | tr '\''\\n'\'' '\'' '\'' | xargs)\nif [ -z "$DNS_RESOLVER" ]; then export DNS_RESOLVER="8.8.8.8 1.1.1.1"; fi\n' > /docker-entrypoint.d/16-resolver.envsh \
+    && chmod +x /docker-entrypoint.d/16-resolver.envsh
+
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=builder /app/dist /usr/share/nginx/html
 
