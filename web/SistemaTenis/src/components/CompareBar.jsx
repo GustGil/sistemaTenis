@@ -1,6 +1,8 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import { useI18n } from '../i18n/useI18n.js'
 
 export function CompareBar({ selectedSneakers, onRemove, onClear, onGoCompare }) {
+  const { t } = useI18n()
   const shouldReduceMotion = useReducedMotion()
   const hasItems = Array.isArray(selectedSneakers) && selectedSneakers.length > 0
   const canCompare = hasItems && selectedSneakers.length >= 2
@@ -52,7 +54,7 @@ export function CompareBar({ selectedSneakers, onRemove, onClear, onGoCompare })
                     <button
                       type="button"
                       onClick={() => onRemove(item.id)}
-                      aria-label={`Remover ${item.name}`}
+                      aria-label={t('compareBar.removeAria', { name: item.name })}
                       className="pressable inline-flex h-5 w-5 items-center justify-center rounded-full font-mono-tech text-xs text-[#FFFFFF]/70 hover:bg-[#FFFFFF]/20 hover:text-[#FFFFFF]"
                     >
                       ×
@@ -68,7 +70,7 @@ export function CompareBar({ selectedSneakers, onRemove, onClear, onGoCompare })
                 onClick={onClear}
                 className="pressable rounded-full px-3 py-1.5 font-mono-tech text-[11px] text-[#FFFFFF]/65 hover:text-[#FFFFFF]"
               >
-                Limpar
+                {t('compareBar.clear')}
               </button>
               <button
                 type="button"
@@ -80,7 +82,9 @@ export function CompareBar({ selectedSneakers, onRemove, onClear, onGoCompare })
                     : 'cursor-not-allowed bg-[#FFFFFF]/10 text-[#FFFFFF]/40'
                 }`}
               >
-                {canCompare ? `Confrontar (${selectedSneakers.length}) →` : '+1 modelo'}
+                {canCompare
+                  ? t('compareBar.confront', { count: selectedSneakers.length })
+                  : t('compareBar.needOneMore')}
               </button>
             </div>
           </motion.aside>

@@ -4,6 +4,8 @@ const athleteStrideImg = new URL('../assets/athlete-stride.jpg', import.meta.url
 
 export const RADAR_PALETTE = ['#C8FF00', '#38BDF8', '#FB923C', '#F43F5E']
 
+import { translate } from '../i18n/translations.js'
+
 export const RATING_METRICS = [
   { key: 'cushioning', label: 'Amortecimento', short: 'Amort.' },
   { key: 'grip', label: 'Aderência', short: 'Ader.' },
@@ -12,7 +14,17 @@ export const RATING_METRICS = [
   { key: 'durability', label: 'Durabilidade', short: 'Durab.' },
 ]
 
-export function formatPrice(sneaker) {
+export function getRatingMetrics(lang = 'pt') {
+  return [
+    { key: 'cushioning', label: translate(lang, 'metrics.cushioning'), short: translate(lang, 'metrics.cushioningShort') },
+    { key: 'grip', label: translate(lang, 'metrics.grip'), short: translate(lang, 'metrics.gripShort') },
+    { key: 'comfort', label: translate(lang, 'metrics.comfort'), short: translate(lang, 'metrics.comfortShort') },
+    { key: 'weight', label: translate(lang, 'metrics.weight'), short: translate(lang, 'metrics.weightShort') },
+    { key: 'durability', label: translate(lang, 'metrics.durability'), short: translate(lang, 'metrics.durabilityShort') },
+  ]
+}
+
+export function formatPrice(sneaker, lang = 'pt') {
   if (!sneaker) return '—'
   if (typeof sneaker.price_cents === 'number' && sneaker.price_cents > 0) {
     return (sneaker.price_cents / 100).toLocaleString('pt-BR', {
@@ -20,7 +32,7 @@ export function formatPrice(sneaker) {
       currency: 'BRL',
     })
   }
-  return sneaker.price || 'Sob consulta'
+  return sneaker.price || translate(lang, 'card.onRequest')
 }
 
 export function computeAverageRating(ratings) {

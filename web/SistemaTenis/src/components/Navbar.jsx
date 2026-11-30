@@ -1,3 +1,5 @@
+import { useI18n } from '../i18n/useI18n.js'
+
 export function Navbar({
   currentPath,
   onNavigate,
@@ -7,15 +9,17 @@ export function Navbar({
   checkingAuth = false,
   onLogout,
 }) {
+  const { lang, setLang, t } = useI18n()
+
   const navItems = [
-    { label: 'Explorar', path: '/' },
-    { label: 'Mural', path: '/sneakers' },
+    { label: t('nav.explore'), path: '/' },
+    { label: t('nav.catalog'), path: '/sneakers' },
     {
-      label: compareCount > 0 ? `Arena (${compareCount})` : 'Arena',
+      label: compareCount > 0 ? `${t('nav.compare')} (${compareCount})` : t('nav.compare'),
       path: '/compare',
       highlight: compareCount >= 2,
     },
-    { label: 'Consultor IA', path: '/chat', dot: true },
+    { label: t('nav.chat'), path: '/chat', dot: true },
   ]
 
   const isActive = (path) => {
@@ -74,19 +78,52 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Ações rápidas: Busca ⌘K + Sessão */}
+        {/* Ações rápidas: Busca ⌘K + Idioma + Sessão */}
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onOpenSearch}
-            aria-label="Buscar tênis ou comandos (Ctrl+K)"
+            aria-label={t('nav.searchAria')}
             className="pressable inline-flex items-center gap-2.5 rounded-full bg-[#FFFFFF]/[0.08] px-3.5 py-1.5 text-xs text-[#FFFFFF]/80 hover:bg-[#FFFFFF]/14 hover:text-[#FFFFFF]"
           >
-            <span>Buscar</span>
+            <span>{t('nav.search')}</span>
             <kbd className="hidden rounded bg-[#FFFFFF]/12 px-1.5 py-0.5 font-mono-tech text-[10px] text-[#C8FF00] sm:inline">
               ⌘K
             </kbd>
           </button>
+
+          <div
+            role="group"
+            aria-label={t('nav.langLabel')}
+            className="inline-flex items-center rounded-full border border-[#FFFFFF]/15 bg-[#FFFFFF]/[0.06] p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setLang('pt')}
+              aria-pressed={lang === 'pt'}
+              aria-label={t('nav.switchToPt')}
+              className={`pressable rounded-full px-2 py-1 font-mono-tech text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                lang === 'pt'
+                  ? 'bg-[#FFFFFF] text-[#0C0C0D]'
+                  : 'text-[#FFFFFF]/65 hover:text-[#FFFFFF]'
+              }`}
+            >
+              PT
+            </button>
+            <button
+              type="button"
+              onClick={() => setLang('en')}
+              aria-pressed={lang === 'en'}
+              aria-label={t('nav.switchToEn')}
+              className={`pressable rounded-full px-2 py-1 font-mono-tech text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                lang === 'en'
+                  ? 'bg-[#FFFFFF] text-[#0C0C0D]'
+                  : 'text-[#FFFFFF]/65 hover:text-[#FFFFFF]'
+              }`}
+            >
+              EN
+            </button>
+          </div>
 
           {checkingAuth ? (
             <span className="h-7 w-16 animate-pulse rounded-full bg-[#FFFFFF]/10" aria-hidden="true" />
@@ -98,7 +135,7 @@ export function Navbar({
                   onClick={() => onNavigate('/admin')}
                   className="pressable rounded-full bg-[#FFFFFF]/10 px-3 py-1.5 font-mono-tech text-[10px] font-bold text-[#C8FF00] hover:bg-[#FFFFFF]/18"
                 >
-                  ADMIN
+                  {t('nav.admin')}
                 </button>
               )}
               <button
@@ -106,7 +143,7 @@ export function Navbar({
                 onClick={onLogout}
                 className="pressable rounded-full border border-[#FFFFFF]/15 px-3 py-1.5 text-xs font-medium text-[#FFFFFF]/75 hover:border-[#FFFFFF]/40 hover:text-[#FFFFFF]"
               >
-                Sair
+                {t('nav.logout')}
               </button>
             </>
           ) : (
@@ -115,7 +152,7 @@ export function Navbar({
               onClick={() => onNavigate('/login')}
               className="pressable rounded-full bg-[#C8FF00] px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#B8EC00]"
             >
-              Entrar
+              {t('nav.login')}
             </button>
           )}
         </div>

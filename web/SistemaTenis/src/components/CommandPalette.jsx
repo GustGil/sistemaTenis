@@ -1,32 +1,38 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { listSneakers } from '../api/client'
+import { useI18n } from '../i18n/useI18n.js'
 import { computeAverageRating, formatPrice } from '../utils/format'
-
-const QUICK_COMMANDS = [
-  { id: 'nav-catalog', label: 'Abrir Mural de Catálogo', meta: 'ROTA', to: '/sneakers' },
-  { id: 'nav-compare', label: 'Abrir Arena de Comparação', meta: 'ROTA', to: '/compare' },
-  { id: 'nav-chat', label: 'Consultar Especialista IA', meta: 'IA RAG', to: '/chat' },
-  {
-    id: 'flt-cush',
-    label: 'Filtrar: Amortecimento Alto (≥ 80)',
-    meta: 'FILTRO',
-    to: '/sneakers?min_cushioning=80',
-  },
-  {
-    id: 'flt-light',
-    label: 'Filtrar: Leveza de Competição (≥ 80)',
-    meta: 'FILTRO',
-    to: '/sneakers?min_weight=80',
-  },
-]
 
 // Regra emil-design-eng: ações de teclado / command palette têm ZERO animação de abertura/fechamento (0ms).
 export function CommandPalette({ open, onClose, onNavigate, onInspectSneaker }) {
+  const { lang, toggleLang, t } = useI18n()
   const [query, setQuery] = useState('')
   const [pool, setPool] = useState([])
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef(null)
   const loadedRef = useRef(false)
+
+  const quickCommands = useMemo(
+    () => [
+      { id: 'nav-catalog', label: t('palette.cmdCatalog'), meta: lang === 'en' ? 'ROUTE' : 'ROTA', to: '/sneakers' },
+      { id: 'nav-compare', label: t('palette.cmdCompare'), meta: lang === 'en' ? 'ROUTE' : 'ROTA', to: '/compare' },
+      { id: 'nav-chat', label: t('palette.cmdChat'), meta: lang === 'en' ? 'AI RAG' : 'IA RAG', to: '/chat' },
+      { id: 'cmd-lang', label: t('palette.cmdToggleLang'), meta: lang === 'en' ? 'LANG' : 'IDIOMA', action: 'toggleLang' },
+      {
+        id: 'flt-cush',
+        label: lang === 'en' ? 'Filter: High Cushioning (≥ 80)' : 'Filtrar: Amortecimento Alto (≥ 80)',
+        meta: lang === 'en' ? 'FILTER' : 'FILTRO',
+        to: '/sneakers?min_cushioning=80',
+      },
+      {
+        id: 'flt-light',
+        label: lang === 'en' ? 'Filter: Race-Light Weight (≥ 80)' : 'Filtrar: Leveza de Competição (≥ 80)',
+        meta: lang === 'en' ? 'FILTER' : 'FILTRO',
+        to: '/sneakers?min_weight=80',
+      },
+    ],
+    [lang, t],
+  )
 
   const handleClose = () => {
     setQuery('')
@@ -62,11 +68,11 @@ export function CommandPalette({ open, onClose, onNavigate, onInspectSneaker }) 
         type: 'shoe',
         shoe,
         label: shoe.name,
-        sub: [shoe.brand, shoe.category, formatPrice(shoe)].filter(Boolean).join(' · '),
+        sub: [shoe.brand, shoe.category, formatPrice(shoe, lang)].filter(Boolean).join(' · '),
         score: computeAverageRating(shoe.ratings),
       }))
 
-    const matchedCmds = QUICK_COMMANDS.filter((c) =>
+    const matchedCmds = quickCommands.filter((c) =>
       !q ? true : c.label.toLowerCase().includes(q),
     ).map((cmd) => ({
       ...cmd,
@@ -74,7 +80,7 @@ export function CommandPalette({ open, onClose, onNavigate, onInspectSneaker }) 
     }))
 
     return q ? [...matchedShoes, ...matchedCmds] : [...matchedCmds, ...matchedShoes]
-  }, [pool, query])
+  }, [pool, query, quickCommands, lang])
 
   if (!open) return null
 
@@ -83,6 +89,8 @@ export function CommandPalette({ open, onClose, onNavigate, onInspectSneaker }) 
     handleClose()
     if (entry.type === 'shoe') {
       onInspectSneaker?.(entry.shoe)
+    } else if (entry.action === 'toggleLang') {
+      toggleLang()
     } else if (entry.to) {
       onNavigate?.(entry.to)
     }
@@ -136,7 +144,7 @@ export function CommandPalette({ open, onClose, onNavigate, onInspectSneaker }) 
               setQuery(e.target.value)
               setActiveIndex(0)
             }}
-            placeholder="Buscar modelo, espuma, marca ou comando..."
+            placeholder={t('palette.placeholder')}
             className="w-full bg-transparent text-sm text-[#FFFFFF] placeholder:text-[#FFFFFF]/40 focus:outline-none"
           />
           <button
@@ -151,7 +159,7 @@ export function CommandPalette({ open, onClose, onNavigate, onInspectSneaker }) 
         <div className="max-h-[55vh] overflow-y-auto p-2">
           {entries.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-[#FFFFFF]/50">
-              Nenhum resultado para &ldquo;{query}&rdquo;.
+              {t('palette.empty', { query })}
             </div>
           ) : (
             entries.map((entry, idx) => {
@@ -189,7 +197,9 @@ export function CommandPalette({ open, onClose, onNavigate, onInspectSneaker }) 
                     {entry.type === 'shoe'
                       ? entry.score !== null
                         ? `${entry.score}/100`
-                        : 'FICHA'
+                        : lang === 'en'
+                          ? 'SPEC'
+                          : 'FICHA'
                       : entry.meta}
                   </span>
                 </button>
@@ -199,7 +209,7 @@ export function CommandPalette({ open, onClose, onNavigate, onInspectSneaker }) 
         </div>
 
         <div className="flex items-center justify-between border-t border-[#FFFFFF]/10 bg-[#0C0C0D] px-4 py-2 font-mono-tech text-[10px] text-[#FFFFFF]/45">
-          <span>↑↓ navegar · ↵ inspecionar</span>
+          <span>↑↓ {t('palette.hintNavigate')} · ↵ {t('palette.hintOpen')}</span>
           <span>TRAINKI QUICK INDEX</span>
         </div>
       </div>

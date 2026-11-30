@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { compareSneakers } from '../api/client'
 import { RadarChart } from '../components/RadarChart'
 import { RatingMeter } from '../components/RatingMeter'
-import { formatMillimeters, formatPrice, RADAR_PALETTE, RATING_METRICS } from '../utils/format'
+import { useI18n } from '../i18n/useI18n.js'
+import { formatMillimeters, formatPrice, getRatingMetrics, RADAR_PALETTE } from '../utils/format'
 
 export function ComparePage({
   searchQuery,
@@ -11,6 +12,8 @@ export function ComparePage({
   onClearCompare,
   onNavigate,
 }) {
+  const { lang, t } = useI18n()
+  const ratingMetrics = getRatingMetrics(lang)
   const effectiveIds = useMemo(() => {
     const params = new URLSearchParams(searchQuery)
     const raw = params.get('ids')
@@ -77,10 +80,21 @@ export function ComparePage({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-5xl font-black uppercase leading-[0.88] text-[#FFFFFF] sm:text-7xl">
-              CONFRONTO{' '}
-              <span className="font-editorial font-normal italic lowercase tracking-normal text-[#C8FF00]">
-                direto
-              </span>
+              {lang === 'en' ? (
+                <>
+                  HEAD-TO-HEAD{' '}
+                  <span className="font-editorial font-normal italic lowercase tracking-normal text-[#C8FF00]">
+                    arena
+                  </span>
+                </>
+              ) : (
+                <>
+                  CONFRONTO{' '}
+                  <span className="font-editorial font-normal italic lowercase tracking-normal text-[#C8FF00]">
+                    direto
+                  </span>
+                </>
+              )}
             </h1>
           </div>
 
@@ -94,7 +108,7 @@ export function ComparePage({
                 }}
                 className="pressable border border-[#FFFFFF]/20 px-4 py-2.5 font-mono-tech text-xs text-[#FFFFFF]/75 hover:border-[#FFFFFF] hover:text-[#FFFFFF]"
               >
-                Esvaziar Arena
+                {t('compare.clearArena')}
               </button>
             )}
             <button
@@ -102,7 +116,7 @@ export function ComparePage({
               onClick={() => onNavigate('/sneakers')}
               className="pressable bg-[#C8FF00] px-5 py-2.5 font-mono-tech text-xs font-extrabold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#B8EC00]"
             >
-              + Selecionar no Mural
+              + {lang === 'en' ? 'Select in Catalog' : 'Selecionar no Mural'}
             </button>
           </div>
         </div>
@@ -111,17 +125,17 @@ export function ComparePage({
       {effectiveIds.length < 2 ? (
         <div className="flex flex-col items-center justify-center bg-[#FFFFFF] px-6 py-24 text-center">
           <h2 className="font-editorial text-4xl text-[#0C0C0D]">
-            Adicione ao menos 2 calçados para sobrepor suas curvas.
+            {effectiveIds.length === 1 ? t('compare.needMoreTitle') : t('compare.emptyTitle')}
           </h2>
           <p className="mt-2 max-w-md text-sm text-[#636369]">
-            Use o botão &ldquo;+ Arena&rdquo; em qualquer par na Home ou no Mural de Engenharia.
+            {effectiveIds.length === 1 ? t('compare.needMoreDesc') : t('compare.emptyDesc')}
           </p>
           <button
             type="button"
             onClick={() => onNavigate('/sneakers')}
             className="pressable mt-6 bg-[#0C0C0D] px-6 py-3.5 font-mono-tech text-xs font-bold uppercase tracking-wider text-[#C8FF00]"
           >
-            Abrir Mural →
+            {t('compare.goToCatalog')} →
           </button>
         </div>
       ) : loading ? (
@@ -137,7 +151,7 @@ export function ComparePage({
             onClick={() => onNavigate('/sneakers')}
             className="pressable bg-[#0C0C0D] px-4 py-2 font-mono-tech text-xs font-bold uppercase text-[#FFFFFF]"
           >
-            Voltar ao Mural
+            {t('detail.backToCatalog')}
           </button>
         </div>
       ) : (
@@ -145,11 +159,14 @@ export function ComparePage({
           <section className="dark-surface grid border-t border-[#FFFFFF]/12 bg-[#141417] text-[#FFFFFF] lg:grid-cols-12">
             <div className="border-b border-[#FFFFFF]/10 p-6 sm:p-10 lg:col-span-5 lg:border-r lg:border-b-0">
               <h2 className="font-editorial text-3xl text-[#FFFFFF] sm:text-4xl">
-                Isole cada silhueta biomecânica
+                {lang === 'en'
+                  ? 'Isolate each biomechanical silhouette'
+                  : 'Isole cada silhueta biomecânica'}
               </h2>
               <p className="mt-2 text-xs leading-relaxed text-[#FFFFFF]/60">
-                Passe o cursor ou toque em um modelo abaixo para destacar sua geometria sobre os
-                demais competidores.
+                {lang === 'en'
+                  ? 'Hover or tap a model below to highlight its geometry over the other contenders.'
+                  : 'Passe o cursor ou toque em um modelo abaixo para destacar sua geometria sobre os demais competidores.'}
               </p>
 
               <div className="mt-6 space-y-2">
@@ -208,7 +225,7 @@ export function ComparePage({
           </section>
 
           <div className="divide-y divide-[#0C0C0D]/12 bg-[#FFFFFF] md:hidden">
-            {RATING_METRICS.map((metric) => {
+            {ratingMetrics.map((metric) => {
               const winnerId = data.winners?.[metric.key]
               return (
                 <div key={metric.key} className="p-5">
@@ -221,7 +238,7 @@ export function ComparePage({
                       return (
                         <RatingMeter
                           key={shoe.id}
-                          label={isWinner ? `${shoe.name} · LÍDER` : shoe.name}
+                          label={isWinner ? `${shoe.name} · ${lang === 'en' ? 'LEADER' : 'LÍDER'}` : shoe.name}
                           value={shoe.ratings?.[metric.key]}
                           isWinner={Boolean(isWinner)}
                           compact
@@ -239,7 +256,7 @@ export function ComparePage({
               <thead>
                 <tr className="border-b border-[#0C0C0D]/12 bg-[#F4F4F0]">
                   <th className="w-52 p-5 font-mono-tech text-[11px] font-bold uppercase tracking-widest text-[#636369]">
-                    ATRIBUTO
+                    {lang === 'en' ? 'ATTRIBUTE' : 'ATRIBUTO'}
                   </th>
                   {data.sneakers.map((shoe, idx) => {
                     const color = RADAR_PALETTE[idx % RADAR_PALETTE.length]
@@ -271,19 +288,19 @@ export function ComparePage({
               <tbody className="divide-y divide-[#0C0C0D]/10 text-sm">
                 <tr>
                   <td className="bg-[#F4F4F0]/50 p-5 font-mono-tech text-xs font-bold uppercase text-[#636369]">
-                    Preço
+                    {t('compare.rowPrice')}
                   </td>
                   {data.sneakers.map((shoe) => (
                     <td
                       key={shoe.id}
                       className="border-l border-[#0C0C0D]/10 p-5 font-mono-tech font-bold text-[#0C0C0D]"
                     >
-                      {formatPrice(shoe)}
+                      {formatPrice(shoe, lang)}
                     </td>
                   ))}
                 </tr>
 
-                {RATING_METRICS.map((metric) => {
+                {ratingMetrics.map((metric) => {
                   const winnerId = data.winners?.[metric.key]
                   return (
                     <tr
@@ -304,7 +321,15 @@ export function ComparePage({
                             }`}
                           >
                             <RatingMeter
-                              label={isWinner ? 'LÍDER' : 'ÍNDICE'}
+                              label={
+                                isWinner
+                                  ? lang === 'en'
+                                    ? 'LEADER'
+                                    : 'LÍDER'
+                                  : lang === 'en'
+                                    ? 'INDEX'
+                                    : 'ÍNDICE'
+                              }
                               value={shoe.ratings?.[metric.key]}
                               isWinner={Boolean(isWinner)}
                               isHighlighted={activeMetricKey === metric.key}
@@ -319,7 +344,7 @@ export function ComparePage({
 
                 <tr>
                   <td className="bg-[#F4F4F0]/50 p-5 font-mono-tech text-xs font-bold uppercase text-[#636369]">
-                    Composto / Espuma
+                    {lang === 'en' ? 'Compound / Foam' : 'Composto / Espuma'}
                   </td>
                   {data.sneakers.map((shoe) => (
                     <td
@@ -333,7 +358,7 @@ export function ComparePage({
 
                 <tr>
                   <td className="bg-[#F4F4F0]/50 p-5 font-mono-tech text-xs font-bold uppercase text-[#636369]">
-                    Altura de Espuma
+                    {lang === 'en' ? 'Foam Stack' : 'Altura de Espuma'}
                   </td>
                   {data.sneakers.map((shoe) => (
                     <td
