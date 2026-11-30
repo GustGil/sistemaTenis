@@ -9,7 +9,7 @@ import {
   resolveSneakerImage,
 } from './format.js'
 import { normalizeLang, translate } from '../i18n/translations.js'
-import { STAGE_TARGET_LABELS, computeStageProgress } from './pipeline.js'
+import { STAGE_TARGET_LABELS, computeStageProgress, getStageTargetLabels } from './pipeline.js'
 
 test('formatPrice formata price_cents em BRL ou usa fallback textual', () => {
   const formatted = formatPrice({ price_cents: 89990, price: 'R$ 899,90' })
@@ -67,4 +67,8 @@ test('i18n normalizeLang, translate e helpers localizam PT/EN com interpolação
   assert.equal(formatPrice({}, 'en'), 'Price on request')
   const enMetrics = getRatingMetrics('en')
   assert.equal(enMetrics[0].label, 'Cushioning')
+
+  const enStage = computeStageProgress({ status: 'pending', progress: 10 }, 1, 'en')
+  assert.match(enStage.nextLabel, /Stage 2/)
+  assert.match(getStageTargetLabels('en').pending, /Stage 1/)
 })
