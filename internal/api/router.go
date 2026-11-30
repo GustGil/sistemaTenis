@@ -2,6 +2,10 @@ package api
 
 import (
 	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -17,6 +21,7 @@ type RouterConfig struct {
 	RequireAuth  gin.HandlerFunc
 	RequireAdmin gin.HandlerFunc
 	HealthCheck  gin.HandlerFunc
+	FrontendDir  string
 	Registrars   []RouteRegistrar
 }
 
@@ -48,7 +53,59 @@ func NewRouter(cfg RouterConfig) *gin.Engine {
 		}
 	}
 
+	registerSPA(r, cfg.FrontendDir)
+
 	return r
+}
+
+func registerSPA(r *gin.Engine, frontendDir string) {
+	dir := strings.TrimSpace(frontendDir)
+	if dir == "" {
+		return
+	}
+	indexPath := filepath.Join(dir, "index.html")
+	if info, err := os.Stat(indexPath); err != nil || info.IsDir() {
+		return
+	}
+
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return
+	}
+
+	r.NoRoute(func(c *gin.Context) {
+		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
+			c.JSON(http.StatusNotFound, gin.H{
+				"error": gin.H{"code": "NOT_FOUND", "message": "rota não encontrada"},
+			})
+			return
+		}
+
+		reqPath := c.Request.URL.Path
+		if reqPath == "/api" || strings.HasPrefix(reqPath, "/api/") {
+			c.JSON(http.StatusNotFound, gin.H{
+				"error": gin.H{"code": "NOT_FOUND", "message": "endpoint não encontrado"},
+			})
+			return
+		}
+
+		cleanRel := strings.TrimPrefix(filepath.Clean("/"+reqPath), string(filepath.Separator))
+		if cleanRel != "" && cleanRel != "." {
+			candidate := filepath.Join(absDir, cleanRel)
+			if strings.HasPrefix(candidate, absDir+string(filepath.Separator)) {
+				if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+					if strings.HasPrefix(reqPath, "/assets/") {
+						c.Header("Cache-Control", "public, max-age=2592000, immutable")
+					}
+					c.File(candidate)
+					return
+				}
+			}
+		}
+
+		c.Header("Cache-Control", "no-cache")
+		c.File(indexPath)
+	})
 }
 
 func structuredLogger() gin.HandlerFunc {
