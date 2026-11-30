@@ -7,7 +7,11 @@ function sleep(ms) {
 
 async function requestEnvelope(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase()
-  const maxAttempts = method === 'GET' ? 3 : 1
+  const hasIdempotencyKey = Boolean(
+    options.headers &&
+      (options.headers['Idempotency-Key'] || options.headers['idempotency-key']),
+  )
+  const maxAttempts = method === 'GET' || hasIdempotencyKey ? 3 : 1
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const response = await fetch(`${API_BASE}${path}`, {
@@ -105,9 +109,11 @@ export function compareSneakers(ids = []) {
   return request(`/sneakers/compare?${qs}`, { method: 'GET' })
 }
 
-export function askChatRecommendations(body) {
+export function askChatRecommendations(body, { idempotencyKey } = {}) {
+  const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined
   return request('/chat/recommendations', {
     method: 'POST',
+    headers,
     body: JSON.stringify(body),
   })
 }

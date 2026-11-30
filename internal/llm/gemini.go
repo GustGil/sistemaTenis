@@ -767,12 +767,16 @@ func (g *GeminiProvider) RecommendSneakers(
 	sysPrompt := `Você é um especialista consultor de tênis esportivos da plataforma Trainki.
 Responda em português com base EXCLUSIVAMENTE nos tênis candidatos e no glossário de tecnologias fornecidos.
 NUNCA invente modelos, preços, ratings ou IDs que não estejam na lista de candidatos.
-Para cada modelo recomendado, informe exatamente o sneaker_id correspondente e uma justificativa técnica objetiva.`
+Para cada modelo recomendado, informe exatamente o campo "id" do candidato no campo "sneaker_id" e uma justificativa técnica objetiva.
+Sempre inclua ao menos 1 modelo em "recommendations" quando houver candidatos compatíveis.`
 
 	userPrompt := fmt.Sprintf("Preferência do usuário: %s\n\nContexto recuperado:\n%s",
 		strings.TrimSpace(query), string(contextPayload))
 
+	temp := float32(0)
+	minItems := int64(1)
 	config := &genai.GenerateContentConfig{
+		Temperature: &temp,
 		SystemInstruction: &genai.Content{
 			Parts: []*genai.Part{{Text: sysPrompt}},
 		},
@@ -782,7 +786,8 @@ Para cada modelo recomendado, informe exatamente o sneaker_id correspondente e u
 			Properties: map[string]*genai.Schema{
 				"answer": {Type: genai.TypeString},
 				"recommendations": {
-					Type: genai.TypeArray,
+					Type:     genai.TypeArray,
+					MinItems: &minItems,
 					Items: &genai.Schema{
 						Type: genai.TypeObject,
 						Properties: map[string]*genai.Schema{
@@ -909,12 +914,17 @@ func (g *GeminiProvider) generateContentWithRetry(ctx context.Context, userPromp
 			return resp, nil
 		}
 		lastErr = err
-		if !isRateLimitError(err) || isDailyQuotaError(err) || attempt == maxRateLimitRetries {
+		retryRate := isRateLimitError(err) && !isDailyQuotaError(err)
+		retryUnavailable := isTransientServiceError(err)
+		if (!retryRate && !retryUnavailable) || attempt == maxRateLimitRetries {
 			return nil, err
 		}
 
-		wait := parseRetryDelay(err.Error())
-		log.Printf("[GEMINI] rate limit (429), aguardando %s antes da tentativa %d/%d", wait.Round(time.Second), attempt+1, maxRateLimitRetries)
+		wait := 2 * time.Duration(attempt+1) * time.Second
+		if retryRate {
+			wait = parseRetryDelay(err.Error())
+		}
+		log.Printf("[GEMINI] erro transitório (%v), aguardando %s antes da tentativa %d/%d", err, wait.Round(time.Second), attempt+1, maxRateLimitRetries)
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
@@ -1053,4 +1063,15 @@ func ParseDiscoveredSneakersResponse(rawJSON string) ([]DiscoveredSneakerCandida
 		return nil, fmt.Errorf("nenhum candidato válido retornado pelo LLM")
 	}
 	return out, nil
+}
+
+func isTransientServiceError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "503") ||
+		strings.Contains(msg, "unavailable") ||
+		strings.Contains(msg, "high demand") ||
+		strings.Contains(msg, "overloaded")
 }

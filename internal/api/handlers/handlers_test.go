@@ -505,13 +505,15 @@ func TestPipelineHandler_BoardPauseResumeRollbackAndRBAC(t *testing.T) {
 }
 
 type fakeChatRecommender struct {
-	result *rag.RecommendationResult
-	err    error
-	calls  int
+	result         *rag.RecommendationResult
+	err            error
+	calls          int
+	lastIdempKey   string
 }
 
-func (f *fakeChatRecommender) Recommend(_ context.Context, _ rag.RecommendInput) (*rag.RecommendationResult, error) {
+func (f *fakeChatRecommender) Recommend(ctx context.Context, _ rag.RecommendInput) (*rag.RecommendationResult, error) {
 	f.calls++
+	f.lastIdempKey = rag.IdempotencyKeyFromContext(ctx)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -576,9 +578,14 @@ func TestChatHandler_RecommendationsAuthValidationAndErrors(t *testing.T) {
 	}
 
 	rec200 := httptest.NewRecorder()
-	rAuth.ServeHTTP(rec200, httptest.NewRequest(http.MethodPost, "/api/v1/chat/recommendations", strings.NewReader(`{"message":"quero um tênis leve para corrida longa","category":"Corrida","top_k":3}`)))
+	req200 := httptest.NewRequest(http.MethodPost, "/api/v1/chat/recommendations", strings.NewReader(`{"message":"quero um tênis leve para corrida longa","category":"Corrida","top_k":3}`))
+	req200.Header.Set("Idempotency-Key", "idem-test-123")
+	rAuth.ServeHTTP(rec200, req200)
 	if rec200.Code != http.StatusOK || !strings.Contains(rec200.Body.String(), "Nike Pegasus 41") {
 		t.Fatalf("expected 200 with recommendation, got %d %s", rec200.Code, rec200.Body.String())
+	}
+	if recService.lastIdempKey != "idem-test-123" || rec200.Header().Get("Idempotency-Key") != "idem-test-123" {
+		t.Fatalf("expected Idempotency-Key forwarded and echoed, got ctx=%q header=%q", recService.lastIdempKey, rec200.Header().Get("Idempotency-Key"))
 	}
 
 	// 3. Falha de provedor externo -> 502

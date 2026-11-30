@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/rag"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -48,7 +49,10 @@ func (h *ChatHandler) Recommend(c *gin.Context) {
 		return
 	}
 
-	result, err := h.recommender.Recommend(c.Request.Context(), req)
+	idempotencyKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	ctx := rag.WithIdempotencyKey(c.Request.Context(), idempotencyKey)
+
+	result, err := h.recommender.Recommend(ctx, req)
 	if err != nil {
 		if errors.Is(err, rag.ErrInvalidInput) {
 			api.RespondError(c, http.StatusBadRequest, "INVALID_INPUT", err.Error())
@@ -58,5 +62,8 @@ func (h *ChatHandler) Recommend(c *gin.Context) {
 		return
 	}
 
+	if idempotencyKey != "" {
+		c.Header("Idempotency-Key", idempotencyKey)
+	}
 	api.RespondSuccess(c, http.StatusOK, result)
 }

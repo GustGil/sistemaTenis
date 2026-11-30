@@ -83,7 +83,7 @@ export function ChatPage({
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!message.trim()) return
+    if (loading || !message.trim()) return
 
     setStepIdx(0)
     setLoading(true)
@@ -99,7 +99,11 @@ export function ChatPage({
             : undefined,
         top_k: 4,
       }
-      const res = await askChatRecommendations(payload)
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `rag-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      const res = await askChatRecommendations(payload, { idempotencyKey })
       setResult(res)
     } catch (err) {
       if (err?.status === 401) {
@@ -356,7 +360,7 @@ export function ChatPage({
                 </section>
 
                 {/* Modelos recomendados */}
-                {Array.isArray(result.recommendations) && result.recommendations.length > 0 && (
+                {Array.isArray(result.recommendations) && result.recommendations.length > 0 ? (
                   <section className="space-y-4">
                     <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
                       {t('chat.recommendedModels')} ({result.recommendations.length})
@@ -441,6 +445,17 @@ export function ChatPage({
                         </motion.article>
                       )
                     })}
+                  </section>
+                ) : (
+                  <section className="border border-dashed border-[#0C0C0D]/20 bg-[#FFFFFF] p-6">
+                    <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#3A5200]">
+                      {lang === 'en' ? 'NO MATCHING MODELS' : 'NENHUM MODELO COMPATÍVEL'}
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-[#636369]">
+                      {lang === 'en'
+                        ? 'No vectorized sneakers matched the current filters. Try relaxing category, brand, or price ceiling.'
+                        : 'Nenhum tênis vetorizado correspondeu aos filtros informados. Tente ampliar categoria, marca ou teto de preço.'}
+                    </p>
                   </section>
                 )}
 
