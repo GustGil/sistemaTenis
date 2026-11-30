@@ -122,3 +122,12 @@ jobs:
       - name: Run npm audit (high+)
         working-directory: web/SistemaTenis
         run: npm audit --audit-level=high
+
+  deploy:
+    name: Deploy to Render
+    needs: [backend-test, frontend-test, docker-verify]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Trigger Render Deploy
+        run: curl -f -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
