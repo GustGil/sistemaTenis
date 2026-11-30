@@ -132,6 +132,38 @@ func main() {
 		}
 		emitter := controllerEmitter{emit: emit}
 
+		// Etapa 1: Se não houver nenhum tênis ativo aguardando processamento, descobre novos modelos automaticamente.
+		if boardShoes, boardErr := shoeRepo.ListPipelineBoard(ctx); boardErr == nil {
+			hasActive := false
+			for _, s := range boardShoes {
+				if !s.Paused && s.Status != models.StatusVectorized &&
+					s.Status != models.StatusCollectionFailed &&
+					s.Status != models.StatusValidationFailed &&
+					s.Status != models.StatusVectorizationFailed {
+					hasActive = true
+					break
+				}
+			}
+			if !hasActive {
+				discSvc, discErr := discovery.NewService(shoeRepo, searchProvider, geminiProvider, emitter)
+				if discErr == nil {
+					discRes, discErr := discSvc.Discover(ctx, discovery.DefaultLimit, "")
+					if discErr != nil {
+						return discErr
+					}
+					if discRes.Discovered > 0 {
+						emit(queryGenerator.PipelineEvent{
+							Stage:   discovery.StageDiscovery,
+							Status:  "stage_paused",
+							Count:   discRes.Discovered,
+							Message: "Etapa 1 (Descoberta) concluída — novos tênis prontos para inspeção.",
+						})
+						return nil
+					}
+				}
+			}
+		}
+
 		// Etapa 2: Geração de Queries (pausa ao concluir a etapa se houve itens processados)
 		qgSvc := queryGenerator.NewService(queryRepo, geminiProvider, emitter, 50)
 		qgRes, err := qgSvc.ProcessPending(ctx)
