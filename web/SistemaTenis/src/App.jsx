@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getCurrentUser, logout } from './api/client'
+import { useI18n } from './i18n/useI18n.js'
 import { CommandPalette } from './components/CommandPalette'
 import { CompareBar } from './components/CompareBar'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -28,6 +29,7 @@ function loadStoredCompare() {
 }
 
 export function App() {
+  const { t } = useI18n()
   const [locationState, setLocationState] = useState(() => ({
     pathname: window.location.pathname || '/',
     search: window.location.search || '',
@@ -142,7 +144,7 @@ export function App() {
       return (
         <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 px-4 text-center text-slate-200">
           <p className="text-sm">
-            Acesso restrito a administradores (perfil atual: <strong>{user.role}</strong>).
+            {t('app.adminRestrictedDesc')} (<strong>{user.role}</strong>)
           </p>
           <div className="flex gap-2">
             <button
@@ -150,14 +152,14 @@ export function App() {
               onClick={() => navigate('/')}
               className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs hover:bg-slate-800"
             >
-              Voltar ao site
+              {t('palette.cmdHome')}
             </button>
             <button
               type="button"
               onClick={handleLogout}
               className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs hover:bg-slate-800"
             >
-              Sair
+              {t('nav.logout')}
             </button>
           </div>
         </div>

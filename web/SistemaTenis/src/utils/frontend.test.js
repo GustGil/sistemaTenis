@@ -4,9 +4,11 @@ import {
   computeAverageRating,
   formatMillimeters,
   formatPrice,
+  getRatingMetrics,
   hasComparableMetrics,
   resolveSneakerImage,
 } from './format.js'
+import { normalizeLang, translate } from '../i18n/translations.js'
 import { STAGE_TARGET_LABELS, computeStageProgress } from './pipeline.js'
 
 test('formatPrice formata price_cents em BRL ou usa fallback textual', () => {
@@ -51,4 +53,18 @@ test('computeStageProgress calcula porcentagem da etapa atual e quanto falta par
   assert.equal(done.stagePct, 100)
   assert.equal(done.remainingPct, 0)
   assert.ok(Object.keys(STAGE_TARGET_LABELS).includes('data_extracted'))
+})
+
+test('i18n normalizeLang, translate e helpers localizam PT/EN com interpolação', () => {
+  assert.equal(normalizeLang('pt-BR'), 'pt')
+  assert.equal(normalizeLang('en-US'), 'en')
+  assert.equal(normalizeLang('es'), 'pt')
+
+  assert.equal(translate('pt', 'nav.login'), 'Entrar')
+  assert.equal(translate('en', 'nav.login'), 'Sign in')
+  assert.equal(translate('en', 'compareBar.arena', { count: 3 }), 'ARENA 3/4')
+
+  assert.equal(formatPrice({}, 'en'), 'Price on request')
+  const enMetrics = getRatingMetrics('en')
+  assert.equal(enMetrics[0].label, 'Cushioning')
 })

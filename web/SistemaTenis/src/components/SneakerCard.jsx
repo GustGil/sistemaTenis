@@ -1,25 +1,26 @@
 import { useRef } from 'react'
+import { useI18n } from '../i18n/useI18n.js'
 import {
   computeAverageRating,
   formatPrice,
+  getRatingMetrics,
   hasComparableMetrics,
-  RATING_METRICS,
 } from '../utils/format'
 
-function StudioTelemetryCrest({ ratings }) {
+function StudioTelemetryCrest({ ratings, metrics }) {
   // Gera uma curva de perfil biomecânico única para cada modelo (5 colunas + polígono)
   const w = 220
   const h = 92
   const padX = 24
   const usableW = w - padX * 2
-  const step = usableW / (RATING_METRICS.length - 1)
+  const step = usableW / (metrics.length - 1)
 
-  const points = RATING_METRICS.map((m, i) => {
+  const points = metrics.map((m, i) => {
     const raw = typeof ratings?.[m.key] === 'number' ? ratings[m.key] : 0
     const clamped = Math.max(8, Math.min(100, raw))
     const x = padX + i * step
     const y = h - 14 - (clamped / 100) * (h - 28)
-    return { x, y, val: raw, short: m.short }
+    return { x, y, val: raw, short: m.short, key: m.key }
   })
 
   const areaPath = [
@@ -49,7 +50,7 @@ function StudioTelemetryCrest({ ratings }) {
         strokeLinecap="round"
       />
       {points.map((p) => (
-        <g key={p.short}>
+        <g key={p.key}>
           <circle cx={p.x} cy={p.y} r="3.2" fill="#0C0C0D" />
           <text
             x={p.x}
@@ -73,6 +74,8 @@ export function SneakerCard({
   onOpenDetail,
   matchScore,
 }) {
+  const { lang, t } = useI18n()
+  const metrics = getRatingMetrics(lang)
   const avg = computeAverageRating(sneaker.ratings)
   const comparable = hasComparableMetrics(sneaker)
   const glowRef = useRef(null)
@@ -133,10 +136,10 @@ export function SneakerCard({
           {/* Assinatura gráfica central */}
           <div className="my-auto flex items-center justify-center py-1">
             {comparable ? (
-              <StudioTelemetryCrest ratings={sneaker.ratings} />
+              <StudioTelemetryCrest ratings={sneaker.ratings} metrics={metrics} />
             ) : (
               <span className="font-mono-tech text-[10px] uppercase tracking-widest text-[#636369]">
-                Extração de Telemetria Pendente
+                {lang === 'en' ? 'Telemetry Extraction Pending' : 'Extração de Telemetria Pendente'}
               </span>
             )}
           </div>
@@ -167,7 +170,7 @@ export function SneakerCard({
 
           <div className="mt-2 flex items-center justify-between gap-2">
             <span className="font-mono-tech text-sm font-semibold text-[#0C0C0D]">
-              {formatPrice(sneaker)}
+              {formatPrice(sneaker, lang)}
             </span>
             {sneaker.technical_specs?.cushioning_technology && (
               <span className="max-w-[55%] truncate font-mono-tech text-[10px] text-[#636369]">
@@ -185,7 +188,7 @@ export function SneakerCard({
           onClick={handlePrimaryOpen}
           className="pressable inline-flex flex-1 items-center justify-between bg-[#F4F4F0] px-3.5 py-2.5 font-mono-tech text-[11px] font-bold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#0C0C0D] hover:text-[#FFFFFF]"
         >
-          <span>Raio-X</span>
+          <span>{t('card.inspect')}</span>
           <span aria-hidden="true">↗</span>
         </button>
 
@@ -200,7 +203,7 @@ export function SneakerCard({
                 : 'border border-[#0C0C0D]/20 bg-[#FFFFFF] text-[#0C0C0D] hover:border-[#0C0C0D]'
             }`}
           >
-            {isSelected ? '✓ Arena' : '+ Arena'}
+            {isSelected ? `✓ ${t('card.compareActive')}` : `+ ${t('card.compareAdd')}`}
           </button>
         )}
       </div>

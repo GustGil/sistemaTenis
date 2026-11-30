@@ -1,8 +1,10 @@
 import { motion } from 'motion/react'
 import { useState } from 'react'
 import { login, register } from '../api/client'
+import { useI18n } from '../i18n/useI18n.js'
 
 export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
+  const { lang, t } = useI18n()
   const [mode, setMode] = useState('login')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -22,7 +24,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
       onAuthSuccess?.(user)
       onNavigate?.(nextPath || '/chat')
     } catch (err) {
-      setError(err.message || 'Falha na autenticação')
+      setError(err.message || t('auth.errorFallback'))
     } finally {
       setSubmitting(false)
     }
@@ -33,12 +35,12 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
       <div className="w-full max-w-md border border-[#FFFFFF]/14 bg-[#141417] p-6 sm:p-8">
         <div
           role="tablist"
-          aria-label="Modo de acesso"
+          aria-label={t('auth.eyebrow')}
           className="grid grid-cols-2 gap-1 bg-[#FFFFFF]/[0.06] p-1"
         >
           {[
-            { id: 'login', label: 'Entrar' },
-            { id: 'register', label: 'Criar Conta' },
+            { id: 'login', label: t('auth.loginTab') },
+            { id: 'register', label: t('auth.registerTab') },
           ].map((tab) => {
             const active = mode === tab.id
             return (
@@ -69,12 +71,16 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
         </div>
 
         <h1 className="font-display mt-6 text-4xl font-black uppercase text-[#FFFFFF]">
-          {mode === 'login' ? 'Credencial Trainki' : 'Novo Atleta'}
+          {mode === 'login' ? t('auth.loginTitle') : t('auth.registerTitle')}
         </h1>
         <p className="mt-1 text-xs text-[#FFFFFF]/60">
           {mode === 'login'
-            ? 'Entre para destravar o Consultor IA e salvar sua sessão.'
-            : 'Crie sua credencial gratuita para gerar dossiês personalizados.'}
+            ? lang === 'en'
+              ? 'Sign in to unlock the AI Advisor and save your session.'
+              : 'Entre para destravar o Consultor IA e salvar sua sessão.'
+            : lang === 'en'
+              ? 'Create your free account to generate personalized dossiers.'
+              : 'Crie sua credencial gratuita para gerar dossiês personalizados.'}
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -84,7 +90,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
                 htmlFor="auth-name"
                 className="block font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#FFFFFF]/65"
               >
-                Nome completo
+                {t('auth.nameLabel')}
               </label>
               <input
                 id="auth-name"
@@ -93,7 +99,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
                 minLength={2}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Seu nome"
+                placeholder={t('auth.namePlaceholder')}
                 className="mt-1.5 w-full border border-[#FFFFFF]/15 bg-[#0C0C0D] px-3.5 py-2.5 text-sm text-[#FFFFFF] placeholder:text-[#FFFFFF]/35 focus:border-[#C8FF00] focus:outline-none"
               />
             </div>
@@ -104,7 +110,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
               htmlFor="auth-email"
               className="block font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#FFFFFF]/65"
             >
-              E-mail
+              {t('auth.emailLabel')}
             </label>
             <input
               id="auth-email"
@@ -112,7 +118,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="atleta@exemplo.com"
+              placeholder={t('auth.emailPlaceholder')}
               className="mt-1.5 w-full border border-[#FFFFFF]/15 bg-[#0C0C0D] px-3.5 py-2.5 text-sm text-[#FFFFFF] placeholder:text-[#FFFFFF]/35 focus:border-[#C8FF00] focus:outline-none"
             />
           </div>
@@ -122,7 +128,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
               htmlFor="auth-password"
               className="block font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#FFFFFF]/65"
             >
-              Senha
+              {t('auth.passwordLabel')}
             </label>
             <input
               id="auth-password"
@@ -131,7 +137,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
               minLength={mode === 'register' ? 8 : 1}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'register' ? 'Mínimo 8 caracteres' : '••••••••'}
+              placeholder={mode === 'register' ? t('auth.passwordPlaceholder') : '••••••••'}
               className="mt-1.5 w-full border border-[#FFFFFF]/15 bg-[#0C0C0D] px-3.5 py-2.5 text-sm text-[#FFFFFF] placeholder:text-[#FFFFFF]/35 focus:border-[#C8FF00] focus:outline-none"
             />
           </div>
@@ -151,10 +157,10 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
             className="pressable mt-2 flex w-full items-center justify-center bg-[#C8FF00] py-3.5 font-mono-tech text-xs font-extrabold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#B8EC00] disabled:opacity-50"
           >
             {submitting
-              ? 'Autenticando...'
+              ? t('auth.submitting')
               : mode === 'login'
-                ? 'Entrar e continuar →'
-                : 'Criar conta e entrar →'}
+                ? `${t('auth.submitLogin')} →`
+                : `${t('auth.submitRegister')} →`}
           </button>
         </form>
       </div>

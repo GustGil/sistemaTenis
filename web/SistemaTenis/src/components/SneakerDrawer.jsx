@@ -1,12 +1,13 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { getSneakerById } from '../api/client'
+import { useI18n } from '../i18n/useI18n.js'
 import {
   computeAverageRating,
   formatMillimeters,
   formatPrice,
+  getRatingMetrics,
   hasComparableMetrics,
-  RATING_METRICS,
 } from '../utils/format'
 import { RadarChart } from './RadarChart'
 import { RatingMeter } from './RatingMeter'
@@ -18,6 +19,8 @@ export function SneakerDrawer({
   onToggleCompare,
   onOpenFullPage,
 }) {
+  const { lang, t } = useI18n()
+  const ratingMetrics = getRatingMetrics(lang)
   const shouldReduceMotion = useReducedMotion()
   const [fullData, setFullData] = useState(null)
   const [activeMetricKey, setActiveMetricKey] = useState(null)
@@ -88,7 +91,7 @@ export function SneakerDrawer({
                 <button
                   type="button"
                   onClick={onClose}
-                  aria-label="Fechar inspeção"
+                  aria-label={t('drawer.closeAria')}
                   className="pressable inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FFFFFF]/12 font-mono-tech text-sm text-[#FFFFFF] hover:bg-[#FFFFFF]/20"
                 >
                   ×
@@ -102,17 +105,17 @@ export function SneakerDrawer({
               <div className="mt-5 flex items-end justify-between border-t border-[#FFFFFF]/12 pt-4">
                 <div>
                   <div className="font-mono-tech text-[10px] uppercase tracking-widest text-[#FFFFFF]/50">
-                    Preço de referência
+                    {t('drawer.referencePrice')}
                   </div>
                   <div className="mt-0.5 font-mono-tech text-xl font-bold text-[#FFFFFF]">
-                    {formatPrice(shoe)}
+                    {formatPrice(shoe, lang)}
                   </div>
                 </div>
 
                 {avg !== null && comparable && (
                   <div className="text-right">
                     <div className="font-mono-tech text-[10px] uppercase tracking-widest text-[#FFFFFF]/50">
-                      Índice Geral
+                      {t('drawer.overallIndex')}
                     </div>
                     <div className="font-display text-4xl font-black leading-none text-[#C8FF00]">
                       {avg}
@@ -131,10 +134,10 @@ export function SneakerDrawer({
               <div className="bg-[#0C0C0D] p-5 text-[#FFFFFF]">
                 <div className="flex items-center justify-between border-b border-[#FFFFFF]/10 pb-3">
                   <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.18em] text-[#C8FF00]">
-                    ASSINATURA 5 EIXOS
+                    {lang === 'en' ? '5-AXIS SIGNATURE' : 'ASSINATURA 5 EIXOS'}
                   </span>
                   <span className="font-mono-tech text-[10px] text-[#FFFFFF]/55">
-                    Passe o cursor nos eixos
+                    {lang === 'en' ? 'Hover axes to inspect' : 'Passe o cursor nos eixos'}
                   </span>
                 </div>
                 <div className="py-3">
@@ -151,10 +154,10 @@ export function SneakerDrawer({
               {/* Barras sincronizadas */}
               <div className="bg-[#FFFFFF] p-5">
                 <h3 className="font-mono-tech text-[11px] font-bold uppercase tracking-widest text-[#0C0C0D]">
-                  TELEMETRIA INDIVIDUAL
+                  {lang === 'en' ? 'INDIVIDUAL TELEMETRY' : 'TELEMETRIA INDIVIDUAL'}
                 </h3>
                 <div className="mt-4 space-y-3">
-                  {RATING_METRICS.map((m) => (
+                  {ratingMetrics.map((m) => (
                     <RatingMeter
                       key={m.key}
                       label={m.label}
@@ -171,7 +174,7 @@ export function SneakerDrawer({
               <div className="grid grid-cols-2 gap-px bg-[#0C0C0D]/10">
                 <div className="bg-[#FFFFFF] p-4">
                   <div className="font-mono-tech text-[10px] uppercase text-[#636369]">
-                    Tecnologia
+                    {lang === 'en' ? 'Technology' : 'Tecnologia'}
                   </div>
                   <div className="mt-1 text-xs font-bold text-[#0C0C0D]">
                     {specs.cushioning_technology || '—'}
@@ -179,20 +182,24 @@ export function SneakerDrawer({
                 </div>
                 <div className="bg-[#FFFFFF] p-4">
                   <div className="font-mono-tech text-[10px] uppercase text-[#636369]">
-                    Altura Espuma
+                    {lang === 'en' ? 'Foam Stack' : 'Altura Espuma'}
                   </div>
                   <div className="mt-1 font-mono-tech text-xs font-bold text-[#0C0C0D]">
                     {formatMillimeters(dims.foam_height_mm)}
                   </div>
                 </div>
                 <div className="bg-[#FFFFFF] p-4">
-                  <div className="font-mono-tech text-[10px] uppercase text-[#636369]">Cabedal</div>
+                  <div className="font-mono-tech text-[10px] uppercase text-[#636369]">
+                    {lang === 'en' ? 'Upper' : 'Cabedal'}
+                  </div>
                   <div className="mt-1 text-xs font-semibold text-[#0C0C0D]">
                     {mats.upper || '—'}
                   </div>
                 </div>
                 <div className="bg-[#FFFFFF] p-4">
-                  <div className="font-mono-tech text-[10px] uppercase text-[#636369]">Solado</div>
+                  <div className="font-mono-tech text-[10px] uppercase text-[#636369]">
+                    {lang === 'en' ? 'Outsole' : 'Solado'}
+                  </div>
                   <div className="mt-1 text-xs font-semibold text-[#0C0C0D]">
                     {mats.outsole || specs.outsole_pattern || '—'}
                   </div>
@@ -213,7 +220,7 @@ export function SneakerDrawer({
                       : 'bg-[#0C0C0D] text-[#FFFFFF] hover:bg-[#222226]'
                   }`}
                 >
-                  {isSelected ? '✓ Na Arena de Comparação' : '+ Enviar para Arena'}
+                  {isSelected ? `✓ ${t('drawer.inArena')}` : `+ ${t('drawer.addToArena')}`}
                 </button>
               )}
               <button
@@ -225,7 +232,7 @@ export function SneakerDrawer({
                 }}
                 className="pressable inline-flex items-center justify-center border border-[#0C0C0D] bg-[#FFFFFF] px-4 py-3 font-mono-tech text-xs font-bold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#F4F4F0]"
               >
-                Página Completa ↗
+                {t('drawer.openFullPage')}
               </button>
             </div>
           </motion.aside>

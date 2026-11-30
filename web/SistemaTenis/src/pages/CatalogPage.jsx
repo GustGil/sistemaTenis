@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listSneakers } from '../api/client'
 import { SneakerCard } from '../components/SneakerCard'
-import { computeAverageRating, RATING_METRICS } from '../utils/format'
+import { useI18n } from '../i18n/useI18n.js'
+import { computeAverageRating, getRatingMetrics } from '../utils/format'
 
 const INITIAL_FILTERS = {
   category: '',
@@ -15,13 +16,6 @@ const INITIAL_FILTERS = {
   min_durability: 0,
   page: 1,
 }
-
-const QUICK_CHIPS = [
-  { key: 'min_cushioning', label: 'Amort. ≥ 80', val: 80 },
-  { key: 'min_weight', label: 'Leveza ≥ 80', val: 80 },
-  { key: 'min_grip', label: 'Aderência ≥ 80', val: 80 },
-  { key: 'min_durability', label: 'Durab. ≥ 80', val: 80 },
-]
 
 function parseFiltersFromSearch(search) {
   const params = new URLSearchParams(search)
@@ -194,6 +188,17 @@ export function CatalogPage({
     return copy
   }, [items, nameQuery, sortBy])
 
+  const { lang, t } = useI18n()
+  const ratingMetrics = getRatingMetrics(lang)
+  const quickChips = useMemo(
+    () => [
+      { key: 'min_cushioning', label: `${t('metrics.cushioningShort')} ≥ 80`, val: 80 },
+      { key: 'min_weight', label: `${t('metrics.weightShort')} ≥ 80`, val: 80 },
+      { key: 'min_grip', label: `${t('metrics.gripShort')} ≥ 80`, val: 80 },
+      { key: 'min_durability', label: `${t('metrics.durabilityShort')} ≥ 80`, val: 80 },
+    ],
+    [t],
+  )
   const totalPages = Math.max(1, Math.ceil((meta.total || 0) / (meta.limit || 16)))
 
   return (
@@ -203,13 +208,29 @@ export function CatalogPage({
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
           <div>
             <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.2em] text-[#3A5200]">
-              FOOTWEAR WALL // {loading ? 'SINCRONIZANDO' : `${meta.total ?? items.length} PARES`}
+              FOOTWEAR WALL //{' '}
+              {loading
+                ? lang === 'en'
+                  ? 'SYNCING'
+                  : 'SINCRONIZANDO'
+                : `${meta.total ?? items.length} ${lang === 'en' ? 'PAIRS' : 'PARES'}`}
             </span>
             <h1 className="font-display mt-1 text-5xl font-black uppercase leading-[0.88] text-[#0C0C0D] sm:text-7xl">
-              MURAL DE{' '}
-              <span className="font-editorial font-normal italic lowercase tracking-normal">
-                engenharia
-              </span>
+              {lang === 'en' ? (
+                <>
+                  ENGINEERING{' '}
+                  <span className="font-editorial font-normal italic lowercase tracking-normal">
+                    wall
+                  </span>
+                </>
+              ) : (
+                <>
+                  MURAL DE{' '}
+                  <span className="font-editorial font-normal italic lowercase tracking-normal">
+                    engenharia
+                  </span>
+                </>
+              )}
             </h1>
           </div>
 
@@ -219,8 +240,8 @@ export function CatalogPage({
               type="search"
               value={nameQuery}
               onChange={(e) => setNameQuery(e.target.value)}
-              placeholder="Filtrar nome ou espuma..."
-              aria-label="Filtrar resultados desta página por nome ou espuma"
+              placeholder={t('catalog.searchPlaceholder')}
+              aria-label={t('catalog.searchPlaceholder')}
               className="w-48 border border-[#0C0C0D]/15 bg-[#F4F4F0] px-3.5 py-2 text-xs text-[#0C0C0D] placeholder:text-[#636369] focus:border-[#0C0C0D] focus:bg-[#FFFFFF] focus:outline-none sm:w-56"
             />
 
@@ -229,7 +250,13 @@ export function CatalogPage({
               onClick={() => setSidebarOpen((v) => !v)}
               className="pressable hidden border border-[#0C0C0D]/15 bg-[#FFFFFF] px-3.5 py-2 font-mono-tech text-xs font-semibold text-[#0C0C0D] hover:border-[#0C0C0D] lg:inline-flex"
             >
-              {sidebarOpen ? 'Ocultar Filtros' : 'Mostrar Filtros'}
+              {sidebarOpen
+                ? lang === 'en'
+                  ? 'Hide Filters'
+                  : 'Ocultar Filtros'
+                : lang === 'en'
+                  ? 'Show Filters'
+                  : 'Mostrar Filtros'}
             </button>
 
             <button
@@ -239,27 +266,37 @@ export function CatalogPage({
               onClick={() => setMobileFiltersOpen((v) => !v)}
               className="pressable bg-[#0C0C0D] px-4 py-2 font-mono-tech text-xs font-bold uppercase text-[#C8FF00] lg:hidden"
             >
-              {mobileFiltersOpen ? 'Fechar Filtros' : 'Filtros'}
+              {mobileFiltersOpen
+                ? lang === 'en'
+                  ? 'Close Filters'
+                  : 'Fechar Filtros'
+                : lang === 'en'
+                  ? 'Filters'
+                  : 'Filtros'}
             </button>
 
             <select
-              aria-label="Ordenar modelos"
+              aria-label={t('catalog.sortLabel')}
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
               className="border border-[#0C0C0D]/15 bg-[#FFFFFF] px-3.5 py-2 font-mono-tech text-xs font-semibold text-[#0C0C0D] focus:border-[#0C0C0D] focus:outline-none"
             >
-              <option value="default">Ordenar: Padrão</option>
-              <option value="rating_desc">Maior Índice Geral</option>
-              <option value="price_asc">Menor Preço</option>
-              <option value="cushioning_desc">Maior Amortecimento</option>
-              <option value="weight_desc">Mais Leve</option>
+              <option value="default">
+                {t('catalog.sortLabel')}: {t('catalog.sortFeatured')}
+              </option>
+              <option value="rating_desc">{t('catalog.sortRatingDesc')}</option>
+              <option value="price_asc">{t('catalog.sortPriceAsc')}</option>
+              <option value="cushioning_desc">
+                {lang === 'en' ? 'Highest Cushioning' : 'Maior Amortecimento'}
+              </option>
+              <option value="weight_desc">{lang === 'en' ? 'Lightest' : 'Mais Leve'}</option>
             </select>
           </div>
         </div>
 
         {/* Chips rápidos */}
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#0C0C0D]/10 pt-4">
-          {QUICK_CHIPS.map((chip) => {
+          {quickChips.map((chip) => {
             const active = filters[chip.key] >= chip.val
             return (
               <button
@@ -293,14 +330,14 @@ export function CatalogPage({
           <div className="sticky top-20 space-y-5">
             <div className="flex items-center justify-between border-b border-[#0C0C0D]/10 pb-3">
               <span className="font-mono-tech text-xs font-bold uppercase tracking-widest text-[#0C0C0D]">
-                PARÂMETROS
+                {lang === 'en' ? 'PARAMETERS' : 'PARÂMETROS'}
               </span>
               <button
                 type="button"
                 onClick={clearFilters}
                 className="pressable font-mono-tech text-[11px] font-bold uppercase text-[#3A5200] underline"
               >
-                Limpar tudo
+                {t('catalog.clearFilters')}
               </button>
             </div>
 
@@ -309,7 +346,7 @@ export function CatalogPage({
                 htmlFor="f-brand"
                 className="block font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#636369]"
               >
-                Marca
+                {t('compare.rowBrand')}
               </label>
               <input
                 id="f-brand"
@@ -326,7 +363,7 @@ export function CatalogPage({
                 htmlFor="f-cat"
                 className="block font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#636369]"
               >
-                Categoria
+                {lang === 'en' ? 'Category' : 'Categoria'}
               </label>
               <input
                 id="f-cat"
@@ -344,7 +381,7 @@ export function CatalogPage({
                   htmlFor="f-minp"
                   className="block font-mono-tech text-[10px] font-bold uppercase text-[#636369]"
                 >
-                  Mín (R$)
+                  {lang === 'en' ? 'Min (R$)' : 'Mín (R$)'}
                 </label>
                 <input
                   id="f-minp"
@@ -361,7 +398,7 @@ export function CatalogPage({
                   htmlFor="f-maxp"
                   className="block font-mono-tech text-[10px] font-bold uppercase text-[#636369]"
                 >
-                  Máx (R$)
+                  {lang === 'en' ? 'Max (R$)' : 'Máx (R$)'}
                 </label>
                 <input
                   id="f-maxp"
@@ -377,15 +414,17 @@ export function CatalogPage({
 
             {priceRangeInvalid && (
               <p role="alert" className="bg-red-50 p-2.5 text-xs font-medium text-red-800">
-                O preço mínimo supera o máximo.
+                {lang === 'en'
+                  ? 'Minimum price exceeds maximum price.'
+                  : 'O preço mínimo supera o máximo.'}
               </p>
             )}
 
             <div className="space-y-3 border-t border-[#0C0C0D]/10 pt-4">
               <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#0C0C0D]">
-                PISO BIOMECÂNICO (0–100)
+                {lang === 'en' ? 'BIOMECHANICAL FLOOR (0–100)' : 'PISO BIOMECÂNICO (0–100)'}
               </div>
-              {RATING_METRICS.map((metric) => {
+              {ratingMetrics.map((metric) => {
                 const field = `min_${metric.key}`
                 const val = filters[field]
                 return (
@@ -445,18 +484,14 @@ export function CatalogPage({
             </div>
           ) : displayedItems.length === 0 ? (
             <div className="flex flex-col items-center justify-center bg-[#FFFFFF] px-6 py-24 text-center">
-              <p className="font-editorial text-4xl text-[#0C0C0D]">
-                Nenhum par encontrado nesta configuração.
-              </p>
-              <p className="mt-2 text-sm text-[#636369]">
-                Reduza os pisos de nota 0–100 ou limpe os filtros ativos.
-              </p>
+              <p className="font-editorial text-4xl text-[#0C0C0D]">{t('catalog.emptyTitle')}</p>
+              <p className="mt-2 text-sm text-[#636369]">{t('catalog.emptyDesc')}</p>
               <button
                 type="button"
                 onClick={clearFilters}
                 className="pressable mt-6 bg-[#0C0C0D] px-6 py-3 font-mono-tech text-xs font-bold uppercase tracking-wider text-[#C8FF00]"
               >
-                Resetar Mural
+                {t('catalog.clearFilters')}
               </button>
             </div>
           ) : (
@@ -486,10 +521,10 @@ export function CatalogPage({
                     onClick={() => updateFilter({ page: filters.page - 1 })}
                     className="pressable border border-[#0C0C0D]/20 bg-[#FFFFFF] px-5 py-2.5 font-mono-tech text-xs font-bold uppercase text-[#0C0C0D] disabled:opacity-35"
                   >
-                    ← Anterior
+                    ← {t('catalog.prevPage')}
                   </button>
                   <span className="font-mono-tech text-xs font-bold text-[#636369]">
-                    PÁGINA {filters.page} / {totalPages}
+                    {lang === 'en' ? 'PAGE' : 'PÁGINA'} {filters.page} / {totalPages}
                   </span>
                   <button
                     type="button"
@@ -497,7 +532,7 @@ export function CatalogPage({
                     onClick={() => updateFilter({ page: filters.page + 1 })}
                     className="pressable border border-[#0C0C0D]/20 bg-[#FFFFFF] px-5 py-2.5 font-mono-tech text-xs font-bold uppercase text-[#0C0C0D] disabled:opacity-35"
                   >
-                    Próxima →
+                    {t('catalog.nextPage')} →
                   </button>
                 </div>
               )}

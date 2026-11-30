@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { getSneakerById } from '../api/client'
 import { RadarChart } from '../components/RadarChart'
 import { RatingMeter } from '../components/RatingMeter'
+import { useI18n } from '../i18n/useI18n.js'
 import {
   computeAverageRating,
   formatMillimeters,
   formatPrice,
+  getRatingMetrics,
   hasComparableMetrics,
-  RATING_METRICS,
 } from '../utils/format'
 
 export function SneakerDetailPage({
@@ -16,6 +17,8 @@ export function SneakerDetailPage({
   onToggleCompare,
   onNavigate,
 }) {
+  const { lang, t } = useI18n()
+  const ratingMetrics = getRatingMetrics(lang)
   const [sneaker, setSneaker] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -53,16 +56,18 @@ export function SneakerDetailPage({
     return (
       <div className="mx-auto max-w-4xl px-6 py-16">
         <div role="alert" className="border border-red-300 bg-red-50 p-8 text-red-950">
-          <p className="font-mono-tech text-xs font-bold uppercase text-red-700">ERRO</p>
+          <p className="font-mono-tech text-xs font-bold uppercase text-red-700">
+            {lang === 'en' ? 'ERROR' : 'ERRO'}
+          </p>
           <h1 className="font-editorial mt-2 text-3xl text-[#0C0C0D]">
-            {error || 'Tênis não encontrado'}
+            {error || t('detail.notFoundTitle')}
           </h1>
           <button
             type="button"
             onClick={() => onNavigate('/sneakers')}
             className="pressable mt-6 bg-[#0C0C0D] px-5 py-3 font-mono-tech text-xs font-bold uppercase text-[#C8FF00]"
           >
-            ← Voltar ao Mural
+            ← {t('detail.backToCatalog')}
           </button>
         </div>
       </div>
@@ -86,7 +91,7 @@ export function SneakerDetailPage({
             onClick={() => onNavigate('/sneakers')}
             className="pressable font-mono-tech text-xs font-bold uppercase tracking-widest text-[#FFFFFF]/70 hover:text-[#C8FF00]"
           >
-            ← Voltar ao Mural
+            ← {t('detail.backToCatalog')}
           </button>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -101,7 +106,7 @@ export function SneakerDetailPage({
                     : 'bg-[#FFFFFF] text-[#0C0C0D] hover:bg-[#C8FF00]'
                 }`}
               >
-                {isSelected ? '✓ Na Arena de Comparação' : '+ Enviar para Arena'}
+                {isSelected ? `✓ ${t('detail.inArena')}` : `+ ${t('detail.sendToArena')}`}
               </button>
             )}
             {sneaker.url && (
@@ -111,7 +116,7 @@ export function SneakerDetailPage({
                 rel="noreferrer"
                 className="pressable border border-[#FFFFFF]/25 px-4 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wider text-[#FFFFFF] hover:border-[#C8FF00] hover:text-[#C8FF00]"
               >
-                Fonte Original ↗
+                {t('detail.originalSource')} ↗
               </a>
             )}
           </div>
@@ -133,17 +138,17 @@ export function SneakerDetailPage({
           <div className="flex flex-wrap items-end gap-10 lg:col-span-4 lg:justify-end">
             <div>
               <div className="font-mono-tech text-[10px] uppercase tracking-widest text-[#FFFFFF]/50">
-                Referência
+                {t('drawer.referencePrice')}
               </div>
               <div className="mt-1 font-mono-tech text-2xl font-bold text-[#FFFFFF]">
-                {formatPrice(sneaker)}
+                {formatPrice(sneaker, lang)}
               </div>
             </div>
 
             {avg !== null && comparable && (
               <div>
                 <div className="font-mono-tech text-[10px] uppercase tracking-widest text-[#FFFFFF]/50">
-                  Índice Geral
+                  {t('drawer.overallIndex')}
                 </div>
                 <div className="font-display text-6xl font-black leading-none text-[#C8FF00]">
                   {avg}
@@ -160,15 +165,15 @@ export function SneakerDetailPage({
         <div className="bg-[#FFFFFF] p-6 sm:p-10 lg:col-span-6">
           <div className="flex items-center justify-between border-b border-[#0C0C0D]/10 pb-3">
             <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
-              TELEMETRIA 0–100
+              {lang === 'en' ? 'TELEMETRY 0–100' : 'TELEMETRIA 0–100'}
             </h2>
             <span className="font-mono-tech text-[10px] text-[#636369]">
-              Sincronizado com o radar
+              {lang === 'en' ? 'Synced with radar' : 'Sincronizado com o radar'}
             </span>
           </div>
 
           <div className="mt-6 space-y-4">
-            {RATING_METRICS.map((m) => (
+            {ratingMetrics.map((m) => (
               <RatingMeter
                 key={m.key}
                 label={m.label}
@@ -182,12 +187,12 @@ export function SneakerDetailPage({
 
           <div className="mt-10 border-t border-[#0C0C0D]/10 pt-6">
             <h3 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
-              ENGENHARIA APLICADA
+              {lang === 'en' ? 'APPLIED ENGINEERING' : 'ENGENHARIA APLICADA'}
             </h3>
             <div className="mt-4 grid gap-px bg-[#0C0C0D]/10 sm:grid-cols-2">
               <div className="bg-[#F4F4F0] p-4">
                 <div className="font-mono-tech text-[10px] uppercase text-[#636369]">
-                  Amortecimento / Composto
+                  {lang === 'en' ? 'Cushioning / Compound' : 'Amortecimento / Composto'}
                 </div>
                 <div className="mt-1 text-sm font-bold text-[#0C0C0D]">
                   {specs.cushioning_technology || '—'}
@@ -195,7 +200,7 @@ export function SneakerDetailPage({
               </div>
               <div className="bg-[#F4F4F0] p-4">
                 <div className="font-mono-tech text-[10px] uppercase text-[#636369]">
-                  Geometria do Solado
+                  {lang === 'en' ? 'Outsole Geometry' : 'Geometria do Solado'}
                 </div>
                 <div className="mt-1 text-sm font-bold text-[#0C0C0D]">
                   {specs.outsole_pattern || '—'}
@@ -209,7 +214,7 @@ export function SneakerDetailPage({
         <div className="flex flex-col justify-between bg-[#141417] p-6 text-[#FFFFFF] sm:p-10 lg:col-span-6">
           <div className="flex items-center justify-between border-b border-[#FFFFFF]/10 pb-3">
             <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#C8FF00]">
-              RADAR DE EQUILÍBRIO BIOMECÂNICO
+              {lang === 'en' ? 'BIOMECHANICAL BALANCE RADAR' : 'RADAR DE EQUILÍBRIO BIOMECÂNICO'}
             </h2>
             <span className="font-mono-tech text-[10px] text-[#FFFFFF]/50">REF. 70 PTS</span>
           </div>
@@ -226,8 +231,10 @@ export function SneakerDetailPage({
 
           <div className="border-t border-[#FFFFFF]/10 pt-3 font-mono-tech text-[11px] text-[#FFFFFF]/65">
             {activeMetricKey
-              ? `EIXO ATIVO: ${RATING_METRICS.find((m) => m.key === activeMetricKey)?.label?.toUpperCase()}`
-              : 'PASSE O CURSOR NOS VÉRTICES PARA INSPECIONAR'}
+              ? `${lang === 'en' ? 'ACTIVE AXIS' : 'EIXO ATIVO'}: ${ratingMetrics.find((m) => m.key === activeMetricKey)?.label?.toUpperCase()}`
+              : lang === 'en'
+                ? 'HOVER VERTICES TO INSPECT'
+                : 'PASSE O CURSOR NOS VÉRTICES PARA INSPECIONAR'}
           </div>
         </div>
       </section>
@@ -236,30 +243,36 @@ export function SneakerDetailPage({
       <section className="grid gap-px border-b border-[#0C0C0D]/12 bg-[#0C0C0D]/12 md:grid-cols-2">
         <div className="bg-[#FFFFFF] p-6 sm:p-10">
           <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
-            DIMENSÕES EM MILÍMETROS
+            {lang === 'en' ? 'DIMENSIONS IN MILLIMETERS' : 'DIMENSÕES EM MILÍMETROS'}
           </h2>
           <dl className="mt-5 grid grid-cols-2 gap-px bg-[#0C0C0D]/10">
             <div className="bg-[#F4F4F0] p-4">
-              <dt className="font-mono-tech text-[10px] uppercase text-[#636369]">Comprimento</dt>
+              <dt className="font-mono-tech text-[10px] uppercase text-[#636369]">
+                {lang === 'en' ? 'Length' : 'Comprimento'}
+              </dt>
               <dd className="mt-1 font-mono-tech text-base font-bold text-[#0C0C0D]">
                 {formatMillimeters(dims.length_mm)}
               </dd>
             </div>
             <div className="bg-[#F4F4F0] p-4">
-              <dt className="font-mono-tech text-[10px] uppercase text-[#636369]">Largura</dt>
+              <dt className="font-mono-tech text-[10px] uppercase text-[#636369]">
+                {lang === 'en' ? 'Width' : 'Largura'}
+              </dt>
               <dd className="mt-1 font-mono-tech text-base font-bold text-[#0C0C0D]">
                 {formatMillimeters(dims.width_mm)}
               </dd>
             </div>
             <div className="bg-[#F4F4F0] p-4">
-              <dt className="font-mono-tech text-[10px] uppercase text-[#636369]">Altura Total</dt>
+              <dt className="font-mono-tech text-[10px] uppercase text-[#636369]">
+                {lang === 'en' ? 'Total Height' : 'Altura Total'}
+              </dt>
               <dd className="mt-1 font-mono-tech text-base font-bold text-[#0C0C0D]">
                 {formatMillimeters(dims.height_mm)}
               </dd>
             </div>
             <div className="bg-[#F4F4F0] p-4">
               <dt className="font-mono-tech text-[10px] uppercase text-[#636369]">
-                Altura da Espuma
+                {lang === 'en' ? 'Foam Stack' : 'Altura da Espuma'}
               </dt>
               <dd className="mt-1 font-mono-tech text-base font-bold text-[#0C0C0D]">
                 {formatMillimeters(dims.foam_height_mm)}
@@ -270,23 +283,31 @@ export function SneakerDetailPage({
 
         <div className="bg-[#FFFFFF] p-6 sm:p-10">
           <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
-            COMPOSIÇÃO POR PARTE
+            {lang === 'en' ? 'MATERIAL BREAKDOWN' : 'COMPOSIÇÃO POR PARTE'}
           </h2>
           <dl className="mt-5 divide-y divide-[#0C0C0D]/10 text-sm">
             <div className="flex justify-between gap-4 py-3">
-              <dt className="font-mono-tech text-xs uppercase text-[#636369]">Cabedal</dt>
+              <dt className="font-mono-tech text-xs uppercase text-[#636369]">
+                {lang === 'en' ? 'Upper' : 'Cabedal'}
+              </dt>
               <dd className="text-right font-semibold text-[#0C0C0D]">{mats.upper || '—'}</dd>
             </div>
             <div className="flex justify-between gap-4 py-3">
-              <dt className="font-mono-tech text-xs uppercase text-[#636369]">Entressola</dt>
+              <dt className="font-mono-tech text-xs uppercase text-[#636369]">
+                {lang === 'en' ? 'Midsole' : 'Entressola'}
+              </dt>
               <dd className="text-right font-semibold text-[#0C0C0D]">{mats.midsole || '—'}</dd>
             </div>
             <div className="flex justify-between gap-4 py-3">
-              <dt className="font-mono-tech text-xs uppercase text-[#636369]">Solado</dt>
+              <dt className="font-mono-tech text-xs uppercase text-[#636369]">
+                {lang === 'en' ? 'Outsole' : 'Solado'}
+              </dt>
               <dd className="text-right font-semibold text-[#0C0C0D]">{mats.outsole || '—'}</dd>
             </div>
             <div className="flex justify-between gap-4 py-3">
-              <dt className="font-mono-tech text-xs uppercase text-[#636369]">Forro</dt>
+              <dt className="font-mono-tech text-xs uppercase text-[#636369]">
+                {lang === 'en' ? 'Lining' : 'Forro'}
+              </dt>
               <dd className="text-right font-semibold text-[#0C0C0D]">{mats.lining || '—'}</dd>
             </div>
           </dl>

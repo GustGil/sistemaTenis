@@ -1,29 +1,53 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { askChatRecommendations } from '../api/client'
-import { formatPrice, hasComparableMetrics, RATING_METRICS } from '../utils/format'
+import { useI18n } from '../i18n/useI18n.js'
+import { formatPrice, getRatingMetrics, hasComparableMetrics } from '../utils/format'
 
-const SCENARIOS = [
-  {
-    tag: 'LONGÃO',
-    prompt:
-      'Quero um tênis com ótimo amortecimento para treinos longos no asfalto até R$ 1.200.',
-  },
-  {
-    tag: 'PROVA 10K',
-    prompt: 'Preciso de um modelo leve e responsivo para tiros de velocidade e provas de 10km.',
-  },
-  {
-    tag: 'USO DIÁRIO',
-    prompt: 'Busco tênis com alta aderência e durabilidade para rotina diária intensa.',
-  },
-]
+const SCENARIOS_BY_LANG = {
+  pt: [
+    {
+      tag: 'LONGÃO',
+      prompt:
+        'Quero um tênis com ótimo amortecimento para treinos longos no asfalto até R$ 1.200.',
+    },
+    {
+      tag: 'PROVA 10K',
+      prompt: 'Preciso de um modelo leve e responsivo para tiros de velocidade e provas de 10km.',
+    },
+    {
+      tag: 'USO DIÁRIO',
+      prompt: 'Busco tênis com alta aderência e durabilidade para rotina diária intensa.',
+    },
+  ],
+  en: [
+    {
+      tag: 'LONG RUN',
+      prompt: 'I want a well-cushioned shoe for long road runs under R$ 1,200.',
+    },
+    {
+      tag: '10K RACE',
+      prompt: 'I need a lightweight, responsive model for speed workouts and 10K races.',
+    },
+    {
+      tag: 'DAILY',
+      prompt: 'Looking for high grip and durability for heavy daily mileage.',
+    },
+  ],
+}
 
-const STEPS = [
-  '01 // Interpretando perfil biomecânico e piso...',
-  '02 // Consultando índice vetorial 0–100...',
-  '03 // Cruzando compostos no glossário oficial...',
-]
+const STEPS_BY_LANG = {
+  pt: [
+    '01 // Interpretando perfil biomecânico e piso...',
+    '02 // Consultando índice vetorial 0–100...',
+    '03 // Cruzando compostos no glossário oficial...',
+  ],
+  en: [
+    '01 // Interpreting biomechanical profile and surface...',
+    '02 // Querying 0–100 vector index...',
+    '03 // Cross-referencing compounds in official glossary...',
+  ],
+}
 
 const STAGGER_DELAYS = [0, 0.05, 0.09, 0.12]
 
@@ -35,6 +59,10 @@ export function ChatPage({
   onSessionExpired,
   onNavigate,
 }) {
+  const { lang, t } = useI18n()
+  const ratingMetrics = getRatingMetrics(lang)
+  const SCENARIOS = SCENARIOS_BY_LANG[lang] || SCENARIOS_BY_LANG.pt
+  const STEPS = STEPS_BY_LANG[lang] || STEPS_BY_LANG.pt
   const shouldReduceMotion = useReducedMotion()
   const [message, setMessage] = useState('')
   const [category, setCategory] = useState('')
@@ -51,7 +79,7 @@ export function ChatPage({
       setStepIdx((prev) => (prev < STEPS.length - 1 ? prev + 1 : prev))
     }, 850)
     return () => clearInterval(timer)
-  }, [loading])
+  }, [loading, STEPS.length])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -93,10 +121,21 @@ export function ChatPage({
           AI BIOMECHANICS CONCIERGE
         </span>
         <h1 className="font-display mt-1 text-5xl font-black uppercase leading-[0.88] text-[#FFFFFF] sm:text-7xl">
-          DOSSIÊ{' '}
-          <span className="font-editorial font-normal italic lowercase tracking-normal text-[#C8FF00]">
-            personalizado
-          </span>
+          {lang === 'en' ? (
+            <>
+              TAILORED{' '}
+              <span className="font-editorial font-normal italic lowercase tracking-normal text-[#C8FF00]">
+                dossier
+              </span>
+            </>
+          ) : (
+            <>
+              DOSSIÊ{' '}
+              <span className="font-editorial font-normal italic lowercase tracking-normal text-[#C8FF00]">
+                personalizado
+              </span>
+            </>
+          )}
         </h1>
       </section>
 
@@ -104,14 +143,17 @@ export function ChatPage({
         <div className="border-b border-[#0C0C0D]/12 bg-[#FFFFFF] px-4 py-20 sm:px-8 lg:px-12">
           <div className="max-w-2xl">
             <span className="font-mono-tech text-xs font-bold uppercase tracking-widest text-[#3A5200]">
-              IDENTIFICAÇÃO NECESSÁRIA
+              {lang === 'en' ? 'SIGN-IN REQUIRED' : 'IDENTIFICAÇÃO NECESSÁRIA'}
             </span>
             <h2 className="font-editorial mt-3 text-4xl leading-tight text-[#0C0C0D] sm:text-5xl">
-              Ative sua credencial gratuita para gerar dossiês sob medida.
+              {lang === 'en'
+                ? 'Activate your free account to generate tailored dossiers.'
+                : 'Ative sua credencial gratuita para gerar dossiês sob medida.'}
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-[#636369]">
-              O Mural, o Raio-X e a Arena Comparadora são abertos. Para processar consultas em
-              linguagem natural no motor de IA, identifique-se abaixo.
+              {lang === 'en'
+                ? 'The Catalog, X-Ray, and Comparison Arena are open to everyone. To run natural-language queries through the AI engine, sign in below.'
+                : 'O Mural, o Raio-X e a Arena Comparadora são abertos. Para processar consultas em linguagem natural no motor de IA, identifique-se abaixo.'}
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <button
@@ -119,14 +161,14 @@ export function ChatPage({
                 onClick={() => onNavigate('/login?next=/chat')}
                 className="pressable bg-[#C8FF00] px-6 py-3.5 font-mono-tech text-xs font-extrabold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#B8EC00]"
               >
-                Entrar ou Criar Conta →
+                {lang === 'en' ? 'Sign in or Create Account →' : 'Entrar ou Criar Conta →'}
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('/sneakers')}
                 className="pressable border border-[#0C0C0D] px-6 py-3.5 font-mono-tech text-xs font-bold uppercase tracking-wider text-[#0C0C0D] hover:bg-[#0C0C0D] hover:text-[#FFFFFF]"
               >
-                Voltar ao Mural
+                {t('detail.backToCatalog')}
               </button>
             </div>
           </div>
@@ -143,7 +185,7 @@ export function ChatPage({
                 htmlFor="rag-msg"
                 className="font-mono-tech text-xs font-bold uppercase tracking-widest text-[#0C0C0D]"
               >
-                Descreva seu perfil e objetivo
+                {lang === 'en' ? 'Describe your profile and goal' : 'Descreva seu perfil e objetivo'}
               </label>
               <span className="font-mono-tech text-[11px] text-[#636369]">
                 {message.length}/500
@@ -158,7 +200,7 @@ export function ChatPage({
               maxLength={500}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              placeholder="Ex.: Peso 78kg, corro 30km por semana no asfalto e busco proteger o joelho..."
+              placeholder={t('chat.placeholder')}
               className="mt-3 w-full border border-[#0C0C0D]/15 bg-[#F4F4F0] p-4 text-sm text-[#0C0C0D] focus:border-[#0C0C0D] focus:bg-[#FFFFFF] focus:outline-none"
             />
 
@@ -168,7 +210,7 @@ export function ChatPage({
                   htmlFor="rag-cat"
                   className="block font-mono-tech text-[10px] font-bold uppercase text-[#636369]"
                 >
-                  Categoria
+                  {lang === 'en' ? 'Category' : 'Categoria'}
                 </label>
                 <input
                   id="rag-cat"
@@ -184,14 +226,14 @@ export function ChatPage({
                   htmlFor="rag-brand"
                   className="block font-mono-tech text-[10px] font-bold uppercase text-[#636369]"
                 >
-                  Marca
+                  {t('compare.rowBrand')}
                 </label>
                 <input
                   id="rag-brand"
                   type="text"
                   value={brand}
                   onChange={(e) => setBrand(e.target.value)}
-                  placeholder="Qualquer"
+                  placeholder={lang === 'en' ? 'Any' : 'Qualquer'}
                   className="mt-1 w-full border border-[#0C0C0D]/15 bg-[#F4F4F0] px-3 py-2 text-xs text-[#0C0C0D] focus:border-[#0C0C0D] focus:bg-[#FFFFFF] focus:outline-none"
                 />
               </div>
@@ -200,7 +242,7 @@ export function ChatPage({
                   htmlFor="rag-max"
                   className="block font-mono-tech text-[10px] font-bold uppercase text-[#636369]"
                 >
-                  Teto (R$)
+                  {lang === 'en' ? 'Max (R$)' : 'Teto (R$)'}
                 </label>
                 <input
                   id="rag-max"
@@ -228,13 +270,19 @@ export function ChatPage({
               disabled={loading || message.trim().length < 3}
               className="pressable mt-6 flex w-full items-center justify-between bg-[#0C0C0D] px-5 py-4 font-mono-tech text-xs font-extrabold uppercase tracking-wider text-[#C8FF00] hover:bg-[#1E1E22] disabled:opacity-45"
             >
-              <span>{loading ? 'Processando dossiê...' : 'Gerar Recomendações'}</span>
+              <span>
+                {loading
+                  ? t('chat.sending')
+                  : lang === 'en'
+                    ? 'Generate Recommendations'
+                    : 'Gerar Recomendações'}
+              </span>
               <span aria-hidden="true">→</span>
             </button>
 
             <div className="mt-8 border-t border-[#0C0C0D]/10 pt-5">
               <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#636369]">
-                CENÁRIOS DE TESTE RÁPIDO
+                {t('chat.scenariosTitle')}
               </div>
               <div className="mt-3 space-y-2">
                 {SCENARIOS.map((sc) => (
@@ -261,7 +309,7 @@ export function ChatPage({
                 <div className="flex items-center gap-3">
                   <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-[#C8FF00] border-t-transparent" />
                   <span className="font-mono-tech text-xs font-bold uppercase tracking-widest text-[#C8FF00]">
-                    MOTOR RAG EM EXECUÇÃO
+                    {lang === 'en' ? 'RAG ENGINE RUNNING' : 'MOTOR RAG EM EXECUÇÃO'}
                   </span>
                 </div>
                 <div className="mt-6 space-y-2.5">
@@ -282,14 +330,17 @@ export function ChatPage({
             ) : !result ? (
               <div className="flex h-full min-h-[320px] flex-col justify-center border border-dashed border-[#0C0C0D]/20 bg-[#FFFFFF] p-10">
                 <span className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#3A5200]">
-                  AGUARDANDO BRIEFING
+                  {lang === 'en' ? 'AWAITING BRIEFING' : 'AGUARDANDO BRIEFING'}
                 </span>
                 <h2 className="font-editorial mt-2 text-3xl text-[#0C0C0D]">
-                  Descreva sua necessidade ao lado para receber o dossiê.
+                  {lang === 'en'
+                    ? 'Describe your needs beside to receive your dossier.'
+                    : 'Descreva sua necessidade ao lado para receber o dossiê.'}
                 </h2>
                 <p className="mt-2 max-w-md text-xs leading-relaxed text-[#636369]">
-                  A síntese apresentará os pares ideais do catálogo real, suas notas 0–100 e as
-                  tecnologias consultadas no glossário.
+                  {lang === 'en'
+                    ? 'The synthesis will present ideal pairs from the real catalog, their 0–100 lab scores, and glossary technologies.'
+                    : 'A síntese apresentará os pares ideais do catálogo real, suas notas 0–100 e as tecnologias consultadas no glossário.'}
                 </p>
               </div>
             ) : (
@@ -297,7 +348,7 @@ export function ChatPage({
                 {/* Síntese */}
                 <section className="bg-[#0C0C0D] p-6 text-[#FFFFFF] sm:p-8">
                   <div className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.2em] text-[#C8FF00]">
-                    PARECER TÉCNICO
+                    {lang === 'en' ? 'TECHNICAL ASSESSMENT' : 'PARECER TÉCNICO'}
                   </div>
                   <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-[#FFFFFF]/88">
                     {result.answer}
@@ -308,7 +359,7 @@ export function ChatPage({
                 {Array.isArray(result.recommendations) && result.recommendations.length > 0 && (
                   <section className="space-y-4">
                     <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
-                      PARES RECOMENDADOS ({result.recommendations.length})
+                      {t('chat.recommendedModels')} ({result.recommendations.length})
                     </h2>
                     {result.recommendations.map(({ sneaker, justification }, idx) => {
                       const isSelected = compareIds.includes(sneaker.id)
@@ -337,7 +388,7 @@ export function ChatPage({
                               </h3>
                             </div>
                             <span className="bg-[#0C0C0D] px-3 py-1 font-mono-tech text-xs font-bold text-[#C8FF00]">
-                              {formatPrice(sneaker)}
+                              {formatPrice(sneaker, lang)}
                             </span>
                           </div>
 
@@ -347,7 +398,7 @@ export function ChatPage({
 
                           {sneaker.ratings && (
                             <div className="mt-4 grid grid-cols-5 gap-px bg-[#0C0C0D]/10 ring-1 ring-[#0C0C0D]/10">
-                              {RATING_METRICS.map((m) => (
+                              {ratingMetrics.map((m) => (
                                 <div key={m.key} className="bg-[#F4F4F0] p-2 text-center">
                                   <div className="font-mono-tech text-[9px] text-[#636369]">
                                     {m.short}
@@ -370,7 +421,7 @@ export function ChatPage({
                               }
                               className="pressable bg-[#0C0C0D] px-4 py-2.5 font-mono-tech text-xs font-bold uppercase text-[#FFFFFF] hover:bg-[#222226]"
                             >
-                              Abrir Raio-X ↗
+                              {t('card.inspect')} ↗
                             </button>
                             {comparable && (
                               <button
@@ -383,7 +434,7 @@ export function ChatPage({
                                     : 'border border-[#0C0C0D]/20 bg-[#FFFFFF] text-[#0C0C0D]'
                                 }`}
                               >
-                                {isSelected ? '✓ Na Arena' : '+ Arena'}
+                                {isSelected ? `✓ ${t('card.compareActive')}` : `+ ${t('card.compareAdd')}`}
                               </button>
                             )}
                           </div>
@@ -398,7 +449,9 @@ export function ChatPage({
                   result.glossary_technologies.length > 0 && (
                     <section className="border border-[#0C0C0D]/12 bg-[#FFFFFF] p-6">
                       <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
-                        GLOSSÁRIO DE ENGENHARIA CITADO
+                        {lang === 'en'
+                          ? 'REFERENCED ENGINEERING GLOSSARY'
+                          : 'GLOSSÁRIO DE ENGENHARIA CITADO'}
                       </h2>
                       <div className="mt-4 grid gap-px bg-[#0C0C0D]/10 sm:grid-cols-2">
                         {result.glossary_technologies.map((tech) => (
