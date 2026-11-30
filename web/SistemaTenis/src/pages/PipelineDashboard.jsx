@@ -456,9 +456,9 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
         ? Math.round(
             activeItems.reduce((acc, item) => {
               const stageNum =
-                ACTIVE_STAGE_DEFINITIONS.find((d) => d.key === resolveStageBucket(item.status))
+                activeStageDefinitions.find((d) => d.key === resolveStageBucket(item.status))
                   ?.stageNumber || 1
-              return acc + computeStageProgress(item, stageNum).globalPct
+              return acc + computeStageProgress(item, stageNum, lang).globalPct
             }, 0) / activeItems.length
           )
         : 0
@@ -471,7 +471,7 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
       stageCounts,
       avgPipelinePct,
     }
-  }, [items])
+  }, [items, activeStageDefinitions, lang])
 
   const focusedItem = useMemo(
     () => items.find((s) => s.id === focusedId) || null,
