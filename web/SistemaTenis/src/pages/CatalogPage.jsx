@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listSneakers } from '../api/client'
 import { SneakerCard } from '../components/SneakerCard'
 import { useI18n } from '../i18n/useI18n.js'
-import { computeAverageRating, getRatingMetrics } from '../utils/format'
+import { computeAverageRating, getRatingMetrics, RATING_METRICS } from '../utils/format'
 
 const INITIAL_FILTERS = {
   category: '',

@@ -770,13 +770,13 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
     <div className="min-h-screen bg-[#0C0C0D] text-[#F4F4F0] selection:bg-[#C8FF00] selection:text-[#0C0C0D]">
       {/* Barra Superior de Comando & Telemetria */}
       <header className="sticky top-0 z-30 border-b border-white/12 bg-[#0C0C0D]/95 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-5">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-6 py-3.5 xl:flex-nowrap">
+          <div className="flex min-w-0 items-center gap-4">
             {onNavigate && (
               <button
                 type="button"
                 onClick={() => onNavigate('/')}
-                className="inline-flex items-center gap-2 border border-white/15 bg-[#141418] px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-[#D8D8DF] transition-colors hover:border-[#C8FF00] hover:text-[#C8FF00]"
+                className="inline-flex shrink-0 items-center gap-2 border border-white/15 bg-[#141418] px-3 py-1.5 font-mono text-xs uppercase tracking-wider text-[#D8D8DF] transition-colors hover:border-[#C8FF00] hover:text-[#C8FF00]"
               >
                 <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none">
                   <path
@@ -790,11 +790,11 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
               </button>
             )}
 
-            <div>
-              <h1 className="font-display text-2xl font-black uppercase tracking-tight text-[#F4F4F0] sm:text-3xl">
+            <div className="min-w-0">
+              <h1 className="font-display truncate text-xl font-black uppercase tracking-tight text-[#F4F4F0] sm:text-2xl">
                 {isEn
-                  ? 'TRAINKI® · 5-Stage Collection Control Center'
-                  : 'TRAINKI® · Central de Controle das 5 Etapas de Coleta'}
+                  ? 'TRAINKI® · 5-Stage Control Center'
+                  : 'TRAINKI® · Central das 5 Etapas'}
               </h1>
               <div className="mt-1 flex flex-wrap items-center gap-3 font-mono text-xs text-[#9A9AA4]">
                 <span className="inline-flex items-center gap-1.5">
@@ -840,17 +840,17 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
           </div>
 
           {/* Ações Globais do Motor */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {selectedIds.size > 0 && (
               <button
                 type="button"
                 disabled={globalBusy || pipelineStatus.state === 'running'}
                 onClick={() => handleStartSelectedOnly()}
-                className="bg-[#C8FF00] px-4 py-2 font-mono text-xs font-bold uppercase tracking-wider text-[#0C0C0D] transition-colors hover:bg-[#d8ff33] disabled:opacity-40"
+                className="bg-[#C8FF00] px-3 py-1.5 font-mono text-xs font-bold uppercase tracking-wider text-[#0C0C0D] transition-colors hover:bg-[#d8ff33] disabled:opacity-40"
               >
                 {isEn
-                  ? `Collect Selected Only (${selectedIds.size})`
-                  : `Coletar Apenas Selecionados (${selectedIds.size})`}
+                  ? `Collect Selected (${selectedIds.size})`
+                  : `Coletar Selecionados (${selectedIds.size})`}
               </button>
             )}
 
@@ -858,16 +858,16 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
               type="button"
               disabled={globalBusy || pipelineStatus.state === 'running'}
               onClick={handleStartAll}
-              className="border border-emerald-400/50 bg-emerald-400/15 px-3.5 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-emerald-200 transition-colors hover:bg-emerald-400/25 disabled:opacity-40"
+              className="border border-emerald-400/50 bg-emerald-400/15 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-emerald-200 transition-colors hover:bg-emerald-400/25 disabled:opacity-40"
             >
-              {isEn ? 'Start Pipeline' : 'Iniciar Fluxo Geral'}
+              {isEn ? 'Start Pipeline' : 'Iniciar Fluxo'}
             </button>
 
             <button
               type="button"
               disabled={globalBusy || pipelineStatus.state === 'idle'}
               onClick={handleStopAll}
-              className="border border-[#FF3B1D]/60 bg-[#FF3B1D]/20 px-3.5 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-[#FF8A75] transition-colors hover:bg-[#FF3B1D]/30 disabled:opacity-40"
+              className="border border-[#FF3B1D]/60 bg-[#FF3B1D]/20 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-[#FF8A75] transition-colors hover:bg-[#FF3B1D]/30 disabled:opacity-40"
             >
               {isEn ? 'Stop Pipeline' : 'Parar Coleta'}
             </button>
@@ -875,7 +875,7 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
             <button
               type="button"
               onClick={refreshBoard}
-              className="border border-white/15 bg-[#141418] px-3 py-2 font-mono text-xs text-[#D8D8DF] transition-colors hover:border-white/40 hover:text-white"
+              className="border border-white/15 bg-[#141418] px-3 py-1.5 font-mono text-xs text-[#D8D8DF] transition-colors hover:border-white/40 hover:text-white"
             >
               {isEn ? 'Sync' : 'Sincronizar'}
             </button>
@@ -883,7 +883,7 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
             <button
               type="button"
               onClick={() => setShowEventsDrawer((v) => !v)}
-              className={`border px-3 py-2 font-mono text-xs transition-colors ${
+              className={`border px-3 py-1.5 font-mono text-xs transition-colors ${
                 showEventsDrawer
                   ? 'border-[#C8FF00] bg-[#C8FF00]/10 text-[#C8FF00]'
                   : 'border-white/15 bg-[#141418] text-[#D8D8DF] hover:border-white/40'
@@ -929,7 +929,7 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
               <button
                 type="button"
                 onClick={onLogout}
-                className="border border-white/10 px-3 py-2 font-mono text-xs text-[#8E8E98] transition-colors hover:border-white/30 hover:text-white"
+                className="border border-white/10 px-3 py-1.5 font-mono text-xs text-[#8E8E98] transition-colors hover:border-white/30 hover:text-white"
               >
                 {t('nav.logout')}
               </button>

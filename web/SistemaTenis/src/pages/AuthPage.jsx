@@ -116,6 +116,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
               id="auth-email"
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder={t('auth.emailPlaceholder')}
@@ -134,6 +135,7 @@ export function AuthPage({ onAuthSuccess, nextPath = '/chat', onNavigate }) {
               id="auth-password"
               type="password"
               required
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
               minLength={mode === 'register' ? 8 : 1}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
