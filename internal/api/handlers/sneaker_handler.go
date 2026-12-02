@@ -28,13 +28,25 @@ func NewSneakerHandler(repo product.ShoeRepository) *SneakerHandler {
 func (h *SneakerHandler) RegisterRoutes(public, _, admin *gin.RouterGroup) {
 	sneakersPublic := public.Group("/sneakers")
 	sneakersPublic.GET("", h.List)
+	sneakersPublic.GET("/modalities", h.GetModalities)
 	sneakersPublic.GET("/compare", h.Compare)
+	sneakersPublic.POST("/compare", h.Compare)
 	sneakersPublic.GET("/:id", h.GetByID)
 
 	sneakersAdmin := admin.Group("/sneakers")
 	sneakersAdmin.POST("", h.Create)
 	sneakersAdmin.PUT("/:id", h.Update)
 	sneakersAdmin.DELETE("/:id", h.Delete)
+}
+
+// GetModalities retorna as modalidades padronizadas com a contagem de tênis vetorizados.
+func (h *SneakerHandler) GetModalities(c *gin.Context) {
+	items, err := h.repo.ListModalitiesWithCount(c.Request.Context())
+	if err != nil {
+		api.RespondError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "erro ao listar modalidades")
+		return
+	}
+	api.RespondSuccess(c, http.StatusOK, items)
 }
 
 type sneakerPayload struct {
@@ -94,18 +106,33 @@ func (h *SneakerHandler) GetByID(c *gin.Context) {
 	api.RespondSuccess(c, http.StatusOK, shoe)
 }
 
-// Compare compara dois ou mais tênis distintos lado a lado destacando os vencedores por atributo.
+// Compare compara 2 a 4 tênis distintos lado a lado destacando os vencedores por atributo, vencedor geral e pares sugeridos.
 func (h *SneakerHandler) Compare(c *gin.Context) {
-	rawIDs := strings.TrimSpace(c.Query("ids"))
-	if rawIDs == "" {
-		api.RespondError(c, http.StatusBadRequest, "INVALID_IDS", "informe ao menos 2 IDs distintos em ?ids=")
+	var rawList []string
+	if c.Request.Method == http.MethodPost {
+		var body struct {
+			IDs []string `json:"ids"`
+		}
+		if err := decodeStrictJSON(c, &body); err != nil {
+			api.RespondError(c, http.StatusBadRequest, "INVALID_PAYLOAD", err.Error())
+			return
+		}
+		rawList = body.IDs
+	} else {
+		rawIDs := strings.TrimSpace(c.Query("ids"))
+		if rawIDs != "" {
+			rawList = strings.Split(rawIDs, ",")
+		}
+	}
+
+	if len(rawList) == 0 {
+		api.RespondError(c, http.StatusBadRequest, "INVALID_IDS", "informe de 2 a 4 IDs distintos para comparação")
 		return
 	}
 
-	parts := strings.Split(rawIDs, ",")
-	seen := make(map[bson.ObjectID]struct{}, len(parts))
-	ids := make([]bson.ObjectID, 0, len(parts))
-	for _, p := range parts {
+	seen := make(map[bson.ObjectID]struct{}, len(rawList))
+	ids := make([]bson.ObjectID, 0, len(rawList))
+	for _, p := range rawList {
 		trimmed := strings.TrimSpace(p)
 		if trimmed == "" {
 			continue
@@ -122,8 +149,8 @@ func (h *SneakerHandler) Compare(c *gin.Context) {
 		ids = append(ids, id)
 	}
 
-	if len(ids) < 2 {
-		api.RespondError(c, http.StatusBadRequest, "INVALID_IDS", "comparação exige pelo menos 2 tênis distintos")
+	if len(ids) < 2 || len(ids) > 4 {
+		api.RespondError(c, http.StatusBadRequest, "INVALID_IDS", "comparação exige entre 2 e 4 tênis distintos")
 		return
 	}
 
@@ -137,10 +164,28 @@ func (h *SneakerHandler) Compare(c *gin.Context) {
 		return
 	}
 
-	winners := computeRatingWinners(sneakers)
+	// Preserva a ordem solicitada pelos IDs.
+	byID := make(map[bson.ObjectID]models.Tenis, len(sneakers))
+	for _, s := range sneakers {
+		byID[s.ID] = s
+	}
+	ordered := make([]models.Tenis, 0, len(ids))
+	for _, id := range ids {
+		if s, ok := byID[id]; ok {
+			ordered = append(ordered, s)
+		}
+	}
+
+	winners := computeRatingWinners(ordered)
+	overallWinnerID := computeOverallWinner(ordered, winners)
+	suggestedPairs := h.suggestComparisonPairs(c, ordered, seen)
+
 	api.RespondSuccess(c, http.StatusOK, gin.H{
-		"sneakers": sneakers,
-		"winners":  winners,
+		"sneakers":          ordered,
+		"winners":           winners,
+		"attribute_winners": winners,
+		"overall_winner_id": overallWinnerID,
+		"suggested_pairs":   suggestedPairs,
 	})
 }
 
@@ -254,6 +299,8 @@ func (h *SneakerHandler) Delete(c *gin.Context) {
 func parseSneakerFilter(c *gin.Context) (product.SneakerFilter, error) {
 	var f product.SneakerFilter
 	f.Category = c.Query("category")
+	f.Modality = c.Query("modality")
+	f.Search = c.Query("search")
 	f.Brand = c.Query("brand")
 
 	if raw := c.Query("page"); raw != "" {
@@ -348,4 +395,72 @@ func computeRatingWinners(sneakers []models.Tenis) map[string]string {
 		}
 	}
 	return winners
+}
+
+func computeOverallWinner(sneakers []models.Tenis, attrWinners map[string]string) string {
+	winCount := make(map[string]int, len(sneakers))
+	for _, id := range attrWinners {
+		winCount[id]++
+	}
+	bestID := ""
+	bestScore := -1
+	bestWins := -1
+	for _, s := range sneakers {
+		if s.Ratings == nil {
+			continue
+		}
+		total := s.Ratings.Cushioning + s.Ratings.Grip + s.Ratings.Comfort + s.Ratings.Weight + s.Ratings.Durability
+		idHex := s.ID.Hex()
+		wins := winCount[idHex]
+		if total > bestScore || (total == bestScore && wins > bestWins) {
+			bestScore = total
+			bestWins = wins
+			bestID = idHex
+		}
+	}
+	return bestID
+}
+
+type suggestedCompareItem struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Brand      string   `json:"brand"`
+	Price      string   `json:"price"`
+	ImageURL   string   `json:"image_url,omitempty"`
+	Modalities []string `json:"modalities,omitempty"`
+	IdealFor   string   `json:"ideal_for,omitempty"`
+}
+
+func (h *SneakerHandler) suggestComparisonPairs(c *gin.Context, current []models.Tenis, exclude map[bson.ObjectID]struct{}) []suggestedCompareItem {
+	filter := product.SneakerFilter{Limit: 8, Page: 1}
+	if len(current) > 0 {
+		if len(current[0].Modalities) > 0 {
+			filter.Modality = current[0].Modalities[0]
+		} else if current[0].Category != "" {
+			filter.Category = current[0].Category
+		}
+	}
+	candidates, _, err := h.repo.ListFiltered(c.Request.Context(), filter)
+	if err != nil {
+		return []suggestedCompareItem{}
+	}
+	suggestions := make([]suggestedCompareItem, 0, 3)
+	for _, cand := range candidates {
+		if _, skip := exclude[cand.ID]; skip {
+			continue
+		}
+		suggestions = append(suggestions, suggestedCompareItem{
+			ID:         cand.ID.Hex(),
+			Name:       cand.Name,
+			Brand:      cand.Brand,
+			Price:      cand.Price,
+			ImageURL:   cand.ImageURL,
+			Modalities: cand.Modalities,
+			IdealFor:   cand.IdealFor,
+		})
+		if len(suggestions) >= 3 {
+			break
+		}
+	}
+	return suggestions
 }

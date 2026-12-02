@@ -100,6 +100,21 @@ func (f *fakeCollectorShoeRepo) FindByIDs(_ context.Context, _ []bson.ObjectID) 
 func (f *fakeCollectorShoeRepo) ListFiltered(_ context.Context, _ product.SneakerFilter) ([]models.Tenis, int64, error) {
 	return nil, 0, nil
 }
+func (f *fakeCollectorShoeRepo) ListModalitiesWithCount(_ context.Context) ([]product.ModalityCount, error) {
+	return nil, nil
+}
+func (f *fakeCollectorShoeRepo) HoldForHumanVerification(_ context.Context, _ bson.ObjectID, _ string) error {
+	return nil
+}
+func (f *fakeCollectorShoeRepo) ListHumanVerification(_ context.Context) ([]models.Tenis, error) {
+	return nil, nil
+}
+func (f *fakeCollectorShoeRepo) ApproveHumanVerification(_ context.Context, _ bson.ObjectID, _ product.HumanVerificationPatch) (*models.Tenis, error) {
+	return nil, nil
+}
+func (f *fakeCollectorShoeRepo) RejectHumanVerification(_ context.Context, _ bson.ObjectID, _ string) (*models.Tenis, error) {
+	return nil, nil
+}
 func (f *fakeCollectorShoeRepo) ListKnownURLs(_ context.Context) (map[string]struct{}, error) {
 	return nil, nil
 }

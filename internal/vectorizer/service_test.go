@@ -62,6 +62,21 @@ func (r *fakeVectorShoeRepo) FindByIDs(context.Context, []bson.ObjectID) ([]mode
 func (r *fakeVectorShoeRepo) ListFiltered(context.Context, product.SneakerFilter) ([]models.Tenis, int64, error) {
 	return nil, 0, nil
 }
+func (r *fakeVectorShoeRepo) ListModalitiesWithCount(context.Context) ([]product.ModalityCount, error) {
+	return nil, nil
+}
+func (r *fakeVectorShoeRepo) HoldForHumanVerification(context.Context, bson.ObjectID, string) error {
+	return nil
+}
+func (r *fakeVectorShoeRepo) ListHumanVerification(context.Context) ([]models.Tenis, error) {
+	return nil, nil
+}
+func (r *fakeVectorShoeRepo) ApproveHumanVerification(context.Context, bson.ObjectID, product.HumanVerificationPatch) (*models.Tenis, error) {
+	return nil, nil
+}
+func (r *fakeVectorShoeRepo) RejectHumanVerification(context.Context, bson.ObjectID, string) (*models.Tenis, error) {
+	return nil, nil
+}
 func (r *fakeVectorShoeRepo) ListKnownURLs(context.Context) (map[string]struct{}, error) {
 	return nil, nil
 }

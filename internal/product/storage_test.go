@@ -39,6 +39,9 @@ func TestMongoShoeRepository_InputValidation(t *testing.T) {
 	if err := repo.DeleteByID(ctx, validID); err == nil {
 		t.Fatal("expected error when db is nil")
 	}
+	if _, err := repo.ListModalitiesWithCount(ctx); err == nil {
+		t.Fatal("expected error when db is nil")
+	}
 }
 
 func TestAllowedRollbackTargets(t *testing.T) {

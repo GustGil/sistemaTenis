@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  approveHumanVerification,
   discoverSneakers,
+  getAdminSettings,
+  getChatAuditDetail,
   getPipelineSneakers,
   getPipelineStatus,
+  listChatAudits,
+  listHumanVerification,
   pauseSneaker,
+  rejectHumanVerification,
   resumeSneaker,
   rollbackSneaker,
   startPipeline,
   stopPipeline,
   subscribePipelineEvents,
+  updateAdminSettings,
 } from '../api/client'
 import { StateTable } from '../components/StateTable'
 import { useI18n } from '../i18n/useI18n.js'
@@ -238,8 +245,21 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
   const [errorMsg, setErrorMsg] = useState('')
   const [actionNotice, setActionNotice] = useState('')
 
-  // Visão ativa: 'active_pipeline' (apenas tênis percorrendo as 5 etapas) vs 'completed_vault' (tabela separada 100% coletados)
+  // Visão ativa: 'active_pipeline' | 'completed_vault' | 'human_verification' | 'guardrails' | 'chat_audits'
   const [activeView, setActiveView] = useState('active_pipeline')
+  const [humanItems, setHumanItems] = useState([])
+  const [humanEdits, setHumanEdits] = useState({})
+  const [humanBusyId, setHumanBusyId] = useState('')
+  const [adminSettings, setAdminSettings] = useState({
+    similarity_threshold: 0.72,
+    commercial_priorities: [],
+  })
+  const [settingsSaving, setSettingsSaving] = useState(false)
+  const [newBrandRule, setNewBrandRule] = useState({ brand: '', boost_weight: 0.1 })
+  const [auditFilter, setAuditFilter] = useState('all')
+  const [auditSessions, setAuditSessions] = useState([])
+  const [auditLoading, setAuditLoading] = useState(false)
+  const [selectedAuditDetail, setSelectedAuditDetail] = useState(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [stateFilter, setStateFilter] = useState('all') // 'all' | 'running' | 'frozen' | 'failed'
   const [minimizedStages, setMinimizedStages] = useState({})
@@ -267,7 +287,11 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
 
   const refreshBoard = useCallback(async () => {
     try {
-      const [board, status] = await Promise.all([getPipelineSneakers(), getPipelineStatus()])
+      const [board, status, hvList] = await Promise.all([
+        getPipelineSneakers(),
+        getPipelineStatus(),
+        listHumanVerification().catch(() => []),
+      ])
       setItems((prev) => {
         const prevById = new Map(prev.map((p) => [p.id, p]))
         return (board.items || []).map((serverItem) => {
@@ -283,6 +307,7 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
           return serverItem
         })
       })
+      setHumanItems(Array.isArray(hvList) ? hvList : [])
       setPipelineStatus(status || { state: 'idle' })
       setErrorMsg('')
     } catch (err) {
@@ -766,6 +791,132 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
     }
   }
 
+  const getHumanDraft = (item) => {
+    const existing = humanEdits[item.id]
+    if (existing) return existing
+    return {
+      brand: item.brand || '',
+      price: item.price || '',
+      category: item.category || '',
+      editorial_description: item.editorial_description || '',
+      ideal_for: item.ideal_for || '',
+      modalities: Array.isArray(item.modalities) ? item.modalities : [],
+      reject_reason: '',
+    }
+  }
+
+  const updateHumanDraft = (id, item, patch) => {
+    setHumanEdits((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] || getHumanDraft(item)), ...patch },
+    }))
+  }
+
+  const handleApproveHuman = async (item) => {
+    const draft = getHumanDraft(item)
+    setHumanBusyId(item.id)
+    setErrorMsg('')
+    try {
+      await approveHumanVerification(item.id, {
+        brand: draft.brand,
+        price: draft.price,
+        category: draft.category,
+        editorial_description: draft.editorial_description,
+        ideal_for: draft.ideal_for,
+        modalities: draft.modalities,
+      })
+      setActionNotice(
+        isEn
+          ? `${item.name} approved and queued for vectorization.`
+          : `${item.name} aprovado e encaminhado para vetorização.`
+      )
+      await refreshBoard()
+    } catch (err) {
+      setErrorMsg(err.message)
+    } finally {
+      setHumanBusyId('')
+    }
+  }
+
+  const handleRejectHuman = async (item) => {
+    const draft = getHumanDraft(item)
+    setHumanBusyId(item.id)
+    setErrorMsg('')
+    try {
+      await rejectHumanVerification(item.id, draft.reject_reason || '')
+      setActionNotice(
+        isEn
+          ? `${item.name} rejected and re-queued for collection.`
+          : `${item.name} reprovado e re-enfileirado para coleta.`
+      )
+      await refreshBoard()
+    } catch (err) {
+      setErrorMsg(err.message)
+    } finally {
+      setHumanBusyId('')
+    }
+  }
+
+  const loadGuardrailsSettings = useCallback(async () => {
+    try {
+      const cfg = await getAdminSettings()
+      if (cfg) {
+        setAdminSettings({
+          similarity_threshold: Number(cfg.similarity_threshold ?? 0.72),
+          commercial_priorities: Array.isArray(cfg.commercial_priorities)
+            ? cfg.commercial_priorities
+            : [],
+        })
+      }
+    } catch (err) {
+      setErrorMsg(err.message)
+    }
+  }, [])
+
+  const loadChatAudits = useCallback(async (filterVal = 'all') => {
+    setAuditLoading(true)
+    try {
+      const res = await listChatAudits({ filter: filterVal, page: 1, limit: 30 })
+      setAuditSessions(res.items || [])
+    } catch (err) {
+      setErrorMsg(err.message)
+    } finally {
+      setAuditLoading(false)
+    }
+  }, [])
+
+  const handleOpenAuditSession = async (sessionId) => {
+    try {
+      const detail = await getChatAuditDetail(sessionId)
+      setSelectedAuditDetail(detail)
+    } catch (err) {
+      setErrorMsg(err.message)
+    }
+  }
+
+  const handleSaveGuardrails = async () => {
+    setSettingsSaving(true)
+    setErrorMsg('')
+    try {
+      const saved = await updateAdminSettings(adminSettings)
+      setAdminSettings({
+        similarity_threshold: Number(saved.similarity_threshold ?? adminSettings.similarity_threshold),
+        commercial_priorities: Array.isArray(saved.commercial_priorities)
+          ? saved.commercial_priorities
+          : [],
+      })
+      setActionNotice(
+        isEn
+          ? 'Guardrails & commercial rules saved. Active immediately on /chat.'
+          : 'Guardrails e regras comerciais salvos. Já ativos no próximo turno do /chat.'
+      )
+    } catch (err) {
+      setErrorMsg(err.message)
+    } finally {
+      setSettingsSaving(false)
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[#0C0C0D] text-[#F4F4F0] selection:bg-[#C8FF00] selection:text-[#0C0C0D]">
       {/* Barra Superior de Comando & Telemetria */}
@@ -1069,6 +1220,57 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
                 >
                   {summaryStats.completedTotal}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveView('human_verification')}
+                className={`flex items-center gap-2.5 border px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider transition-colors ${
+                  activeView === 'human_verification'
+                    ? 'border-amber-400 bg-amber-400 text-[#0C0C0D]'
+                    : 'border-white/15 bg-[#0C0C0D] text-[#D8D8DF] hover:border-amber-400/50'
+                }`}
+              >
+                <span>{isEn ? 'Human Verification' : 'Verificação Humana'}</span>
+                <span
+                  className={`px-2 py-0.5 font-mono text-xs tabular-nums ${
+                    activeView === 'human_verification'
+                      ? 'bg-[#0C0C0D] text-amber-300'
+                      : 'bg-amber-400/15 text-amber-300'
+                  }`}
+                >
+                  {humanItems.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('guardrails')
+                  loadGuardrailsSettings()
+                }}
+                className={`flex items-center gap-2 border px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider transition-colors ${
+                  activeView === 'guardrails'
+                    ? 'border-[#C8FF00] bg-[#C8FF00] text-[#0C0C0D]'
+                    : 'border-white/15 bg-[#0C0C0D] text-[#D8D8DF] hover:border-[#C8FF00]/50'
+                }`}
+              >
+                <span>{isEn ? 'Guardrails & Rules' : 'Guardrails & Regras Comerciais'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('chat_audits')
+                  loadChatAudits(auditFilter)
+                }}
+                className={`flex items-center gap-2 border px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider transition-colors ${
+                  activeView === 'chat_audits'
+                    ? 'border-sky-400 bg-sky-400 text-[#0C0C0D]'
+                    : 'border-white/15 bg-[#0C0C0D] text-[#D8D8DF] hover:border-sky-400/50'
+                }`}
+              >
+                <span>{isEn ? 'Chat Audits' : 'Auditoria de Conversas'}</span>
               </button>
             </div>
 
@@ -1457,6 +1659,580 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
               </div>
             ))}
           </div>
+        ) : activeView === 'human_verification' ? (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border border-amber-400/30 bg-amber-400/10 p-4">
+              <div>
+                <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-amber-300">
+                  {isEn ? 'HUMAN VERIFICATION QUEUE' : 'FILA DE VERIFICAÇÃO HUMANA'}
+                </h2>
+                <p className="mt-1 text-xs text-[#D8D8DF]">
+                  {isEn
+                    ? 'Models retained due to source conflicts or missing critical specs. Edit fields and Approve to vectorize, or Reject to re-collect.'
+                    : 'Modelos retidos por conflito entre fontes ou ausência de especificações críticas. Edite os campos e Aprove para vetorizar, ou Reprove para re-coletar.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => refreshBoard()}
+                className="border border-amber-400/40 px-3 py-1.5 font-mono text-xs font-bold uppercase text-amber-200 hover:bg-amber-400/20"
+              >
+                {isEn ? 'Refresh' : 'Atualizar'}
+              </button>
+            </div>
+
+            {humanItems.length === 0 ? (
+              <div className="border border-white/12 bg-[#121215] p-8 text-center font-mono text-xs text-[#8E8E98]">
+                {isEn
+                  ? 'No sneakers awaiting human verification.'
+                  : 'Nenhum tênis aguardando verificação humana no momento.'}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {humanItems.map((item) => {
+                  const draft = getHumanDraft(item)
+                  const isBusy = humanBusyId === item.id
+                  const modalityOptions = [
+                    { slug: 'road_running', label: 'Corrida de Rua' },
+                    { slug: 'trail_running', label: 'Trail Running' },
+                    { slug: 'basketball', label: 'Basquete' },
+                    { slug: 'training_gym', label: 'Treino / Academia' },
+                    { slug: 'tennis_court', label: 'Tênis / Quadra' },
+                    { slug: 'volleyball', label: 'Vôlei' },
+                    { slug: 'casual_daily', label: 'Casual / Uso Diário' },
+                  ]
+                  return (
+                    <article
+                      key={item.id}
+                      className="space-y-4 border border-white/15 bg-[#121215] p-5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-[#9A9AA4]">
+                            {item.id}
+                          </span>
+                          <h3 className="font-display text-2xl font-black uppercase text-[#F4F4F0]">
+                            {item.name}
+                          </h3>
+                        </div>
+                        <span className="border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-amber-300">
+                          HUMAN_VERIFICATION
+                        </span>
+                      </div>
+
+                      <div
+                        role="alert"
+                        className="border border-red-400/40 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+                      >
+                        <strong className="font-mono uppercase">
+                          {isEn ? 'Conflict / Retention Reason:' : 'Motivo da Retenção / Conflito:'}
+                        </strong>{' '}
+                        {item.conflict_reason ||
+                          item.last_validation_error ||
+                          item.last_collection_error ||
+                          '—'}
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <label className="block text-xs">
+                          <span className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                            {isEn ? 'Brand' : 'Marca'}
+                          </span>
+                          <input
+                            type="text"
+                            value={draft.brand}
+                            onChange={(e) =>
+                              updateHumanDraft(item.id, item, { brand: e.target.value })
+                            }
+                            className="mt-1 w-full border border-white/15 bg-[#0C0C0D] px-3 py-1.5 text-xs text-white focus:border-[#C8FF00] focus:outline-none"
+                          />
+                        </label>
+                        <label className="block text-xs">
+                          <span className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                            {isEn ? 'Price' : 'Preço'}
+                          </span>
+                          <input
+                            type="text"
+                            value={draft.price}
+                            onChange={(e) =>
+                              updateHumanDraft(item.id, item, { price: e.target.value })
+                            }
+                            className="mt-1 w-full border border-white/15 bg-[#0C0C0D] px-3 py-1.5 text-xs text-white focus:border-[#C8FF00] focus:outline-none"
+                          />
+                        </label>
+                        <label className="block text-xs">
+                          <span className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                            {isEn ? 'Category' : 'Categoria'}
+                          </span>
+                          <input
+                            type="text"
+                            value={draft.category}
+                            onChange={(e) =>
+                              updateHumanDraft(item.id, item, { category: e.target.value })
+                            }
+                            className="mt-1 w-full border border-white/15 bg-[#0C0C0D] px-3 py-1.5 text-xs text-white focus:border-[#C8FF00] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <label className="block text-xs">
+                          <span className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                            {isEn ? 'Editorial Description' : 'Descrição Editorial'}
+                          </span>
+                          <textarea
+                            rows={3}
+                            value={draft.editorial_description}
+                            onChange={(e) =>
+                              updateHumanDraft(item.id, item, {
+                                editorial_description: e.target.value,
+                              })
+                            }
+                            className="mt-1 w-full border border-white/15 bg-[#0C0C0D] px-3 py-2 text-xs text-white focus:border-[#C8FF00] focus:outline-none"
+                          />
+                        </label>
+                        <label className="block text-xs">
+                          <span className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                            {isEn ? 'Ideal For...' : 'Tênis ideal para...'}
+                          </span>
+                          <textarea
+                            rows={3}
+                            value={draft.ideal_for}
+                            onChange={(e) =>
+                              updateHumanDraft(item.id, item, { ideal_for: e.target.value })
+                            }
+                            className="mt-1 w-full border border-white/15 bg-[#0C0C0D] px-3 py-2 text-xs text-white focus:border-[#C8FF00] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      <div>
+                        <span className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                          {isEn ? 'Modalities' : 'Modalidades'}
+                        </span>
+                        <div className="mt-1.5 flex flex-wrap gap-2">
+                          {modalityOptions.map((mod) => {
+                            const checked = draft.modalities.includes(mod.slug)
+                            return (
+                              <button
+                                key={mod.slug}
+                                type="button"
+                                onClick={() => {
+                                  const next = checked
+                                    ? draft.modalities.filter((s) => s !== mod.slug)
+                                    : [...draft.modalities, mod.slug]
+                                  updateHumanDraft(item.id, item, { modalities: next })
+                                }}
+                                className={`border px-2.5 py-1 font-mono text-[11px] transition ${
+                                  checked
+                                    ? 'border-[#C8FF00] bg-[#C8FF00] font-bold text-[#0C0C0D]'
+                                    : 'border-white/15 bg-[#0C0C0D] text-[#D8D8DF]'
+                                }`}
+                              >
+                                {mod.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+                        <input
+                          type="text"
+                          value={draft.reject_reason}
+                          onChange={(e) =>
+                            updateHumanDraft(item.id, item, { reject_reason: e.target.value })
+                          }
+                          placeholder={
+                            isEn
+                              ? 'Optional rejection reason...'
+                              : 'Motivo opcional para reprovação...'
+                          }
+                          className="w-full max-w-sm border border-white/15 bg-[#0C0C0D] px-3 py-1.5 text-xs text-white placeholder-[#6E6E78] focus:border-red-400 focus:outline-none"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRejectHuman(item)}
+                            className="border border-red-400/50 bg-red-500/15 px-4 py-2 font-mono text-xs font-bold uppercase text-red-200 hover:bg-red-500/25 disabled:opacity-40"
+                          >
+                            {isEn ? 'Reject & Re-queue' : 'Reprovar & Re-enfileirar'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleApproveHuman(item)}
+                            className="bg-[#C8FF00] px-4 py-2 font-mono text-xs font-extrabold uppercase text-[#0C0C0D] hover:bg-[#d8ff33] disabled:opacity-40"
+                          >
+                            {isEn ? 'Approve & Vectorize' : 'Aprovar & Vetorizar'}
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+        ) : activeView === 'guardrails' ? (
+          <section className="space-y-6 border border-white/12 bg-[#121215] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+              <div>
+                <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-[#C8FF00]">
+                  {isEn
+                    ? 'GUARDRAILS & COMMERCIAL PRIORITY RULES'
+                    : 'GUARDRAILS RAG & REGRAS COMERCIAIS'}
+                </h2>
+                <p className="mt-1 text-xs text-[#9A9AA4]">
+                  {isEn
+                    ? 'Changes apply immediately to the next /chat turn without restarting the API.'
+                    : 'Alterações entram em vigor imediatamente no próximo turno do /chat sem redeploy.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={settingsSaving}
+                onClick={handleSaveGuardrails}
+                className="bg-[#C8FF00] px-5 py-2.5 font-mono text-xs font-extrabold uppercase text-[#0C0C0D] hover:bg-[#d8ff33] disabled:opacity-40"
+              >
+                {settingsSaving
+                  ? isEn
+                    ? 'Saving...'
+                    : 'Salvando...'
+                  : isEn
+                    ? 'Save Settings'
+                    : 'Salvar Configurações'}
+              </button>
+            </div>
+
+            <div className="border border-white/12 bg-[#0C0C0D] p-5">
+              <div className="flex items-center justify-between gap-3">
+                <label
+                  htmlFor="similarity-slider"
+                  className="font-mono text-xs font-bold uppercase text-[#F4F4F0]"
+                >
+                  {isEn
+                    ? 'Minimum Semantic Similarity Threshold'
+                    : 'Limiar Mínimo de Similaridade Semântica (Rigor)'}
+                </label>
+                <span className="bg-[#C8FF00] px-2.5 py-1 font-mono text-xs font-extrabold text-[#0C0C0D]">
+                  {Number(adminSettings.similarity_threshold).toFixed(2)}
+                </span>
+              </div>
+              <input
+                id="similarity-slider"
+                type="range"
+                min="0.40"
+                max="0.95"
+                step="0.01"
+                value={adminSettings.similarity_threshold}
+                onChange={(e) =>
+                  setAdminSettings((prev) => ({
+                    ...prev,
+                    similarity_threshold: Number(e.target.value),
+                  }))
+                }
+                className="mt-4 w-full accent-[#C8FF00]"
+              />
+              <div className="mt-2 flex justify-between font-mono text-[10px] text-[#8E8E98]">
+                <span>0.40 ({isEn ? 'Permissive' : 'Mais abrangente'})</span>
+                <span>0.72 ({isEn ? 'Balanced' : 'Equilibrado'})</span>
+                <span>0.95 ({isEn ? 'Strict Guardrail' : 'Rigor máximo'})</span>
+              </div>
+            </div>
+
+            <div className="space-y-4 border border-white/12 bg-[#0C0C0D] p-5">
+              <h3 className="font-mono text-xs font-bold uppercase text-[#F4F4F0]">
+                {isEn
+                  ? 'Commercial Brand Boost Rules (Tie-breaker only)'
+                  : 'Prioridades Comerciais por Marca (Desempate sem alterar Aderência %)'}
+              </h3>
+
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="block text-xs">
+                  <span className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                    {isEn ? 'Brand' : 'Marca'}
+                  </span>
+                  <input
+                    type="text"
+                    value={newBrandRule.brand}
+                    onChange={(e) =>
+                      setNewBrandRule((prev) => ({ ...prev, brand: e.target.value }))
+                    }
+                    placeholder="Ex.: Nike, ASICS..."
+                    className="mt-1 border border-white/15 bg-[#121215] px-3 py-1.5 text-xs text-white focus:border-[#C8FF00] focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                    {isEn ? 'Boost Weight (0–0.50)' : 'Peso de Desempate (0–0.50)'}
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="0.5"
+                    step="0.05"
+                    value={newBrandRule.boost_weight}
+                    onChange={(e) =>
+                      setNewBrandRule((prev) => ({
+                        ...prev,
+                        boost_weight: Number(e.target.value),
+                      }))
+                    }
+                    className="mt-1 w-32 border border-white/15 bg-[#121215] px-3 py-1.5 font-mono text-xs text-white focus:border-[#C8FF00] focus:outline-none"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const brand = newBrandRule.brand.trim()
+                    if (!brand) return
+                    setAdminSettings((prev) => ({
+                      ...prev,
+                      commercial_priorities: [
+                        ...prev.commercial_priorities.filter(
+                          (r) => r.brand.toLowerCase() !== brand.toLowerCase()
+                        ),
+                        {
+                          brand,
+                          boost_weight: Math.max(0, Math.min(0.5, newBrandRule.boost_weight || 0)),
+                          active: true,
+                        },
+                      ],
+                    }))
+                    setNewBrandRule({ brand: '', boost_weight: 0.1 })
+                  }}
+                  className="border border-[#C8FF00] px-4 py-1.5 font-mono text-xs font-bold uppercase text-[#C8FF00] hover:bg-[#C8FF00] hover:text-[#0C0C0D]"
+                >
+                  + {isEn ? 'Add Rule' : 'Adicionar Regra'}
+                </button>
+              </div>
+
+              {adminSettings.commercial_priorities.length === 0 ? (
+                <p className="font-mono text-xs text-[#6E6E78]">
+                  {isEn ? 'No commercial priority rules configured.' : 'Nenhuma regra comercial configurada.'}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {adminSettings.commercial_priorities.map((rule) => (
+                    <div
+                      key={rule.brand}
+                      className="flex flex-wrap items-center justify-between gap-3 border border-white/10 bg-[#121215] px-4 py-2.5"
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(rule.active)}
+                          onChange={(e) =>
+                            setAdminSettings((prev) => ({
+                              ...prev,
+                              commercial_priorities: prev.commercial_priorities.map((r) =>
+                                r.brand === rule.brand ? { ...r, active: e.target.checked } : r
+                              ),
+                            }))
+                          }
+                          className="accent-[#C8FF00]"
+                        />
+                        <span className="font-mono text-xs font-bold text-white">
+                          {rule.brand}
+                        </span>
+                        <span className="bg-white/10 px-2 py-0.5 font-mono text-[10px] text-[#C8FF00]">
+                          +{Number(rule.boost_weight || 0).toFixed(2)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAdminSettings((prev) => ({
+                            ...prev,
+                            commercial_priorities: prev.commercial_priorities.filter(
+                              (r) => r.brand !== rule.brand
+                            ),
+                          }))
+                        }
+                        className="font-mono text-xs text-red-300 hover:text-red-200"
+                      >
+                        {isEn ? 'Remove' : 'Remover'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        ) : activeView === 'chat_audits' ? (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-white/12 bg-[#121215] p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { id: 'all', label: isEn ? 'All' : 'Todas' },
+                  { id: 'positive', label: isEn ? 'Positive' : 'Positivo' },
+                  { id: 'negative', label: isEn ? 'Negative' : 'Negativo' },
+                  { id: 'none', label: isEn ? 'No Feedback' : 'Sem Feedback' },
+                  { id: 'attention', label: isEn ? 'Attention' : 'Atenção' },
+                  { id: 'guardrail', label: isEn ? 'Guardrail' : 'Guardrail' },
+                ].map((flt) => (
+                  <button
+                    key={flt.id}
+                    type="button"
+                    onClick={() => {
+                      setAuditFilter(flt.id)
+                      setSelectedAuditDetail(null)
+                      loadChatAudits(flt.id)
+                    }}
+                    className={`border px-3 py-1.5 font-mono text-xs font-bold uppercase transition ${
+                      auditFilter === flt.id
+                        ? 'border-sky-400 bg-sky-400 text-[#0C0C0D]'
+                        : 'border-white/15 bg-[#0C0C0D] text-[#D8D8DF] hover:border-sky-400/50'
+                    }`}
+                  >
+                    {flt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => loadChatAudits(auditFilter)}
+                className="border border-white/15 px-3 py-1.5 font-mono text-xs text-[#D8D8DF] hover:border-white"
+              >
+                {isEn ? 'Refresh' : 'Atualizar'}
+              </button>
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-12">
+              <div className="space-y-2 lg:col-span-5">
+                {auditLoading ? (
+                  <div className="h-32 animate-pulse border border-white/10 bg-[#121215]" />
+                ) : auditSessions.length === 0 ? (
+                  <div className="border border-white/12 bg-[#121215] p-6 font-mono text-xs text-[#8E8E98]">
+                    {isEn ? 'No sessions found for this filter.' : 'Nenhuma sessão encontrada para este filtro.'}
+                  </div>
+                ) : (
+                  auditSessions.map((sess) => {
+                    const selected = selectedAuditDetail?.session?.id === sess.id
+                    return (
+                      <button
+                        key={sess.id}
+                        type="button"
+                        onClick={() => handleOpenAuditSession(sess.id)}
+                        className={`block w-full border p-4 text-left transition ${
+                          selected
+                            ? 'border-sky-400 bg-sky-400/10'
+                            : 'border-white/12 bg-[#121215] hover:border-white/30'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-xs font-bold text-white">
+                            {sess.user_email || sess.user_id || sess.id}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#9A9AA4]">
+                            {sess.turn_count || 0} {isEn ? 'turns' : 'turnos'}
+                          </span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[10px] uppercase">
+                          {sess.last_feedback && (
+                            <span
+                              className={`px-2 py-0.5 ${
+                                sess.last_feedback === 'useful'
+                                  ? 'bg-emerald-400/20 text-emerald-300'
+                                  : 'bg-red-500/20 text-red-300'
+                              }`}
+                            >
+                              {sess.last_feedback}
+                            </span>
+                          )}
+                          {sess.has_guardrail_trigger && (
+                            <span className="bg-amber-400/20 px-2 py-0.5 text-amber-300">
+                              guardrail
+                            </span>
+                          )}
+                          {sess.requires_attention && (
+                            <span className="bg-red-500/20 px-2 py-0.5 text-red-300">
+                              {isEn ? 'attention' : 'atenção'}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+
+              <div className="border border-white/12 bg-[#121215] p-5 lg:col-span-7">
+                {!selectedAuditDetail ? (
+                  <p className="font-mono text-xs text-[#8E8E98]">
+                    {isEn
+                      ? 'Select a session on the left to inspect conversation history, RAG flow, chunks, tokens, and latency.'
+                      : 'Selecione uma sessão à esquerda para inspecionar histórico, fluxo RAG, chunks/scores, tokens e latência.'}
+                  </p>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="border-b border-white/10 pb-3">
+                      <div className="font-mono text-xs font-bold text-sky-300">
+                        {selectedAuditDetail.session?.user_email || selectedAuditDetail.session?.id}
+                      </div>
+                    </div>
+                    {(selectedAuditDetail.turns || []).map((turn, idx) => (
+                      <article
+                        key={turn.id || idx}
+                        className="space-y-2 border border-white/10 bg-[#0C0C0D] p-4 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[#9A9AA4]">
+                          <span>
+                            {isEn ? `TURN #${idx + 1}` : `TURNO #${idx + 1}`} ·{' '}
+                            {turn.latency_ms?.total_ms ?? 0}ms ·{' '}
+                            {turn.tokens?.total_tokens ?? 0} tokens
+                          </span>
+                          <div className="flex gap-1.5">
+                            {turn.guardrail_triggered && (
+                              <span className="bg-amber-400/20 px-1.5 py-0.5 text-amber-300">
+                                GUARDRAIL ({Number(turn.similarity_threshold || 0).toFixed(2)})
+                              </span>
+                            )}
+                            {turn.feedback && (
+                              <span className="bg-white/10 px-1.5 py-0.5 text-white">
+                                {turn.feedback}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <strong className="text-[#C8FF00]">User:</strong> {turn.user_message}
+                        </div>
+                        {turn.rewritten_query && (
+                          <div className="text-[#9A9AA4]">
+                            <strong>Rewritten:</strong> {turn.rewritten_query}
+                          </div>
+                        )}
+                        <div>
+                          <strong className="text-sky-300">Assistant:</strong> {turn.assistant_answer}
+                        </div>
+                        {Array.isArray(turn.retrieved_chunks) && turn.retrieved_chunks.length > 0 && (
+                          <div className="border-t border-white/10 pt-2">
+                            <div className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                              Chunks ({turn.retrieved_chunks.length})
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1.5">
+                              {turn.retrieved_chunks.map((c, ci) => (
+                                <span
+                                  key={ci}
+                                  className="border border-white/10 bg-[#141418] px-2 py-0.5 font-mono text-[10px] text-[#D8D8DF]"
+                                >
+                                  {c.sneaker_name || c.sneaker_id} (
+                                  {Math.round((c.similarity_score || 0) * 100)}%)
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
         ) : (
           <div className="space-y-5">
             <StateTable

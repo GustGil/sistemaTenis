@@ -60,6 +60,8 @@ func TableGroupForStatus(status string) string {
 		return models.StatusCollecting
 	case models.StatusValidating, models.StatusDataFullyCollected:
 		return models.StatusDataFullyCollected
+	case models.StatusHumanVerification:
+		return models.StatusHumanVerification
 	case models.StatusVectorizing, models.StatusVectorized:
 		return models.StatusVectorized
 	case models.StatusCollectionFailed, models.StatusValidationFailed, models.StatusVectorizationFailed:
@@ -136,10 +138,11 @@ type DiscoveryRunner interface {
 
 // PipelineHandler expõe controles idempotentes start/stop, visão por estado, descoberta e streaming SSE do pipeline.
 type PipelineHandler struct {
-	ctrl         *pipeline.Controller
-	shoeRepo     product.ShoeRepository
-	queryRepo    queryStorage.QueryRepository
-	discoverySvc DiscoveryRunner
+	ctrl               *pipeline.Controller
+	shoeRepo           product.ShoeRepository
+	queryRepo          queryStorage.QueryRepository
+	discoverySvc       DiscoveryRunner
+	onApproveVectorize func(ctx context.Context)
 }
 
 // NewPipelineHandler cria o handler de controle operacional do pipeline.
@@ -158,6 +161,13 @@ func (h *PipelineHandler) SetDiscoveryService(svc DiscoveryRunner) {
 	}
 }
 
+// SetVectorizationTrigger injeta callback opcional para disparar vetorização imediata após aprovação humana.
+func (h *PipelineHandler) SetVectorizationTrigger(fn func(ctx context.Context)) {
+	if h != nil {
+		h.onApproveVectorize = fn
+	}
+}
+
 // RegisterRoutes registra todas as rotas operacionais do pipeline no grupo admin.
 func (h *PipelineHandler) RegisterRoutes(_, _, admin *gin.RouterGroup) {
 	p := admin.Group("/pipeline")
@@ -170,6 +180,9 @@ func (h *PipelineHandler) RegisterRoutes(_, _, admin *gin.RouterGroup) {
 	p.POST("/sneakers/:id/pause", h.PauseSneaker)
 	p.POST("/sneakers/:id/resume", h.ResumeSneaker)
 	p.POST("/sneakers/:id/rollback", h.RollbackSneaker)
+	p.GET("/human-verification", h.ListHumanVerification)
+	p.POST("/human-verification/:id/approve", h.ApproveHumanVerification)
+	p.POST("/human-verification/:id/reject", h.RejectHumanVerification)
 }
 
 // ListSneakers retorna todos os tênis e as contagens agrupadas para as 6 tabelas de estado.
@@ -476,4 +489,110 @@ func (h *PipelineHandler) Events(c *gin.Context) {
 			c.Writer.Flush()
 		}
 	}
+}
+
+// ListHumanVerification lista os tênis retidos na fila de verificação humana.
+func (h *PipelineHandler) ListHumanVerification(c *gin.Context) {
+	if h.shoeRepo == nil {
+		api.RespondError(c, http.StatusInternalServerError, "SERVICE_UNAVAILABLE", "repositório de tênis não configurado")
+		return
+	}
+	items, err := h.shoeRepo.ListHumanVerification(c.Request.Context())
+	if err != nil {
+		api.RespondError(c, http.StatusInternalServerError, "HUMAN_VERIFICATION_FETCH_ERROR", err.Error())
+		return
+	}
+	api.RespondSuccess(c, http.StatusOK, items)
+}
+
+// ApproveHumanVerification aplica edições manuais opcionais, aprova o item para vetorização e emite evento SSE.
+func (h *PipelineHandler) ApproveHumanVerification(c *gin.Context) {
+	if h.shoeRepo == nil {
+		api.RespondError(c, http.StatusInternalServerError, "SERVICE_UNAVAILABLE", "repositório de tênis não configurado")
+		return
+	}
+	oid, err := bson.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		api.RespondError(c, http.StatusBadRequest, "INVALID_ID", "id do tênis inválido")
+		return
+	}
+
+	var patch product.HumanVerificationPatch
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&patch); err != nil && !errors.Is(err, io.EOF) {
+			api.RespondError(c, http.StatusBadRequest, "INVALID_PAYLOAD", "payload inválido para aprovação")
+			return
+		}
+	}
+
+	updated, err := h.shoeRepo.ApproveHumanVerification(c.Request.Context(), oid, patch)
+	if err != nil {
+		if errors.Is(err, product.ErrShoeNotFound) {
+			api.RespondError(c, http.StatusNotFound, "NOT_FOUND", err.Error())
+			return
+		}
+		api.RespondError(c, http.StatusInternalServerError, "APPROVE_ERROR", err.Error())
+		return
+	}
+
+	if h.ctrl != nil {
+		h.ctrl.Emit(queryGenerator.PipelineEvent{
+			Stage:     "human_verification",
+			SneakerID: updated.ID.Hex(),
+			Status:    models.StatusDataFullyCollected,
+			Progress:  82,
+			Message:   "Aprovado na verificação humana — encaminhado para vetorização",
+		})
+	}
+	if h.onApproveVectorize != nil {
+		go h.onApproveVectorize(context.Background())
+	}
+
+	api.RespondSuccess(c, http.StatusOK, updated)
+}
+
+// RejectHumanVerification descarta especificações extraídas e re-enfileira o tênis para nova coleta.
+func (h *PipelineHandler) RejectHumanVerification(c *gin.Context) {
+	if h.shoeRepo == nil {
+		api.RespondError(c, http.StatusInternalServerError, "SERVICE_UNAVAILABLE", "repositório de tênis não configurado")
+		return
+	}
+	oid, err := bson.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		api.RespondError(c, http.StatusBadRequest, "INVALID_ID", "id do tênis inválido")
+		return
+	}
+
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		_ = c.ShouldBindJSON(&body)
+	}
+	reason := strings.TrimSpace(body.Reason)
+	if reason == "" {
+		reason = "Reprovado na verificação humana; re-enfileirado para nova coleta."
+	}
+
+	updated, err := h.shoeRepo.RejectHumanVerification(c.Request.Context(), oid, reason)
+	if err != nil {
+		if errors.Is(err, product.ErrShoeNotFound) {
+			api.RespondError(c, http.StatusNotFound, "NOT_FOUND", err.Error())
+			return
+		}
+		api.RespondError(c, http.StatusInternalServerError, "REJECT_ERROR", err.Error())
+		return
+	}
+
+	if h.ctrl != nil {
+		h.ctrl.Emit(queryGenerator.PipelineEvent{
+			Stage:     "human_verification",
+			SneakerID: updated.ID.Hex(),
+			Status:    models.StatusGeneratedQueries,
+			Progress:  25,
+			Message:   reason,
+		})
+	}
+
+	api.RespondSuccess(c, http.StatusOK, updated)
 }

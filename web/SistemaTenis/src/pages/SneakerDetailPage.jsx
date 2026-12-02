@@ -11,6 +11,16 @@ import {
   hasComparableMetrics,
 } from '../utils/format'
 
+const MODALITY_LABELS = {
+  road_running: 'Corrida de Rua',
+  trail_running: 'Trail Running',
+  basketball: 'Basquete',
+  training_gym: 'Treino / Academia',
+  tennis_court: 'Tênis / Quadra',
+  volleyball: 'Vôlei',
+  casual_daily: 'Casual / Uso Diário',
+}
+
 export function SneakerDetailPage({
   sneakerId,
   compareIds,
@@ -133,6 +143,21 @@ export function SneakerDetailPage({
             <h1 className="font-display mt-3 text-5xl font-black uppercase leading-[0.88] text-[#FFFFFF] sm:text-7xl">
               {sneaker.name}
             </h1>
+
+            {Array.isArray(sneaker.modalities) && sneaker.modalities.length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-2">
+                {sneaker.modalities.map((mod) => (
+                  <button
+                    key={mod}
+                    type="button"
+                    onClick={() => onNavigate(`/sneakers?modality=${encodeURIComponent(mod)}`)}
+                    className="pressable border border-[#C8FF00]/40 bg-[#C8FF00]/10 px-3 py-1 font-mono-tech text-[11px] font-bold uppercase tracking-wider text-[#C8FF00] hover:bg-[#C8FF00] hover:text-[#0C0C0D]"
+                  >
+                    {MODALITY_LABELS[mod] || mod}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-end gap-10 lg:col-span-4 lg:justify-end">
@@ -158,6 +183,28 @@ export function SneakerDetailPage({
           </div>
         </div>
       </section>
+
+      {/* Ficha Editorial & Tênis ideal para... */}
+      {(sneaker.editorial_description || sneaker.ideal_for) && (
+        <section className="grid gap-px border-b border-[#0C0C0D]/12 bg-[#0C0C0D]/12 lg:grid-cols-12">
+          <div className="bg-[#FFFFFF] p-6 sm:p-10 lg:col-span-7">
+            <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
+              {lang === 'en' ? 'EDITORIAL OVERVIEW' : 'ANÁLISE EDITORIAL'}
+            </h2>
+            <p className="mt-4 text-sm leading-relaxed text-[#1E1E22] sm:text-base">
+              {sneaker.editorial_description || '—'}
+            </p>
+          </div>
+          <div className="bg-[#F4F4F0] p-6 sm:p-10 lg:col-span-5">
+            <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#3A5200]">
+              {lang === 'en' ? 'IDEAL FOR...' : 'TÊNIS IDEAL PARA...'}
+            </h2>
+            <p className="mt-4 text-sm font-medium leading-relaxed text-[#0C0C0D] sm:text-base">
+              {sneaker.ideal_for || '—'}
+            </p>
+          </div>
+        </section>
+      )}
 
       {/* Grade Arquitetônica de Especificações */}
       <section className="grid gap-px border-b border-[#0C0C0D]/12 bg-[#0C0C0D]/12 lg:grid-cols-12">
@@ -312,6 +359,72 @@ export function SneakerDetailPage({
             </div>
           </dl>
         </div>
+      </section>
+
+      {/* Atletas que usam este modelo */}
+      <section className="border-b border-[#0C0C0D]/12 bg-[#FFFFFF] px-6 py-10 sm:px-10">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0C0C0D]/10 pb-3">
+          <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
+            {lang === 'en' ? 'ATHLETES WHO WEAR THIS MODEL' : 'ATLETAS QUE USAM ESTE MODELO'}
+          </h2>
+          <span className="font-mono-tech text-[10px] text-[#636369]">
+            {Array.isArray(sneaker.athletes) ? sneaker.athletes.length : 0}{' '}
+            {lang === 'en' ? 'PROFILES' : 'PERFIS'}
+          </span>
+        </div>
+
+        {Array.isArray(sneaker.athletes) && sneaker.athletes.length > 0 ? (
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {sneaker.athletes.map((athlete, idx) => {
+              const initials = String(athlete.name || '?')
+                .split(' ')
+                .slice(0, 2)
+                .map((p) => p[0])
+                .join('')
+                .toUpperCase()
+              return (
+                <article
+                  key={`${athlete.name}-${idx}`}
+                  className="flex items-start gap-4 border border-[#0C0C0D]/12 bg-[#F4F4F0] p-4"
+                >
+                  {athlete.image_url ? (
+                    <img
+                      src={athlete.image_url}
+                      alt={athlete.name}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none'
+                      }}
+                      className="h-14 w-14 shrink-0 border border-[#0C0C0D]/15 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-14 w-14 shrink-0 items-center justify-center bg-[#0C0C0D] font-mono-tech text-sm font-bold text-[#C8FF00]">
+                      {initials}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-[#0C0C0D]">{athlete.name}</h3>
+                    {athlete.sport && (
+                      <p className="font-mono-tech text-[11px] uppercase tracking-wider text-[#3A5200]">
+                        {athlete.sport}
+                      </p>
+                    )}
+                    {athlete.note && (
+                      <p className="mt-1.5 text-xs leading-relaxed text-[#636369]">
+                        {athlete.note}
+                      </p>
+                    )}
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        ) : (
+          <p className="mt-4 text-sm text-[#636369]">
+            {lang === 'en'
+              ? 'No verified athlete profiles linked to this model yet.'
+              : 'Nenhum perfil de atleta verificado vinculado a este modelo até o momento.'}
+          </p>
+        )}
       </section>
     </div>
   )

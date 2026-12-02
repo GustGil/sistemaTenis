@@ -10,6 +10,7 @@ import (
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/api/handlers"
 	"sistemaTenis/internal/api/middleware"
+	"sistemaTenis/internal/audit"
 	"sistemaTenis/internal/auth"
 	"sistemaTenis/internal/care"
 	"sistemaTenis/internal/collector"
@@ -23,6 +24,7 @@ import (
 	"sistemaTenis/internal/queryStorage"
 	"sistemaTenis/internal/rag"
 	"sistemaTenis/internal/search"
+	"sistemaTenis/internal/settings"
 	"sistemaTenis/internal/validator"
 	"sistemaTenis/internal/vectorizer"
 	"sistemaTenis/repository"
@@ -78,9 +80,17 @@ func main() {
 	userRepo := auth.NewMongoUserRepository(db)
 	careRepo := care.NewMongoCareRepository(db)
 	glossaryRepo := glossary.NewMongoGlossaryRepository(db)
+	settingsRepo := settings.NewMongoRepository(db)
+	auditRepo := audit.NewMongoRepository(db)
 
 	if err := ensureAllIndexes(rootCtx, shoeRepo, queryRepo, userRepo, careRepo, glossaryRepo); err != nil {
 		log.Fatalf("[API] falha ao garantir índices no MongoDB: %v", err)
+	}
+	if err := settingsRepo.EnsureIndexes(rootCtx); err != nil {
+		log.Fatalf("[API] falha ao garantir índices de configurações no MongoDB: %v", err)
+	}
+	if err := auditRepo.EnsureIndexes(rootCtx); err != nil {
+		log.Fatalf("[API] falha ao garantir índices de auditoria no MongoDB: %v", err)
 	}
 
 	jwtSecret := os.Getenv("JWT_SECRET")
@@ -279,6 +289,9 @@ func main() {
 		if err != nil {
 			log.Printf("[API] aviso ao inicializar RAG Service: %v", err)
 		} else {
+			ragSvc.SetSettingsRepository(settingsRepo)
+			ragSvc.SetAuditRepository(auditRepo)
+			ragSvc.SetQueryRewriter(geminiProvider)
 			chatRecommender = ragSvc
 		}
 	}
@@ -299,9 +312,22 @@ func main() {
 		} else {
 			pipelineHandler.SetDiscoveryService(discoverySvc)
 		}
+		pipelineHandler.SetVectorizationTrigger(func(vctx context.Context) {
+			vecSvc, vecErr := vectorizer.NewService(shoeRepo, glossaryRepo, geminiProvider, controllerEmitter{emit: pipelineCtrl.Emit}, vectorizer.Config{
+				WorkerCount: 1,
+				MaxRetries:  3,
+				LeaseTTL:    5 * time.Minute,
+			})
+			if vecErr != nil {
+				return
+			}
+			_, _ = vecSvc.Run(vctx)
+		})
 	}
 	careHandler := handlers.NewCareHandler(careService)
 	chatHandler := handlers.NewChatHandler(chatRecommender)
+	chatHandler.SetAuditRepository(auditRepo)
+	adminHandler := handlers.NewAdminHandler(settingsRepo, auditRepo)
 
 	frontendDir := strings.TrimSpace(os.Getenv("FRONTEND_DIST_DIR"))
 	if frontendDir == "" {
@@ -321,6 +347,7 @@ func main() {
 			pipelineHandler,
 			careHandler,
 			chatHandler,
+			adminHandler,
 		},
 	})
 

@@ -21,6 +21,7 @@ Gerar pesquisas que permitam descobrir o máximo possível sobre as seguintes ca
 - Entressola (espumas, rigidez, estabilidade)
 - Ajuste / Fit (forma, tamanho, lockdown, suporte lateral, espaço para os dedos)
 - Conforto, resistência, durabilidade, peso, estabilidade e flexibilidade
+- Modalidade(s) esportiva(s) recomendada(s), perfil de uso ("ideal para") e atletas profissionais ou conhecidos que usam o modelo
 - Opiniões de usuários, pontos positivos, pontos negativos e comparações com modelos semelhantes
 
 Priorize intenções e fontes técnicas como WearTesters, Foot Doctor Zach, RunRepeat, Reddit, YouTube e site oficial da marca.
@@ -48,4 +49,21 @@ Link: %s
 Gere aproximadamente 15 pesquisas técnicas distintas.`, tenis.Name, tenis.Category, tenis.Price, tenis.Url)
 
 	return systemQueryPrompt, userPrompt
+}
+
+// BuildExtractionPrompt retorna as instruções de sistema para extração técnica e editorial enriquecida.
+func BuildExtractionPrompt() string {
+	return `Você é um engenheiro especialista e auditor técnico de calçados esportivos.
+Em UMA ÚNICA análise das fontes fornecidas:
+1. Extraia os atributos técnicos estruturados do tênis (dimensions em milímetros; technical_specs com cushioning_technology, outsole_pattern e materials_by_part para upper, midsole, outsole, lining). Use 0 ou string vazia APENAS para campos não mencionados nas fontes. Nunca invente dados.
+2. Extraia campos editoriais e de posicionamento quando sustentados pelas fontes:
+   - editorial_description: resumo técnico editorial conciso (2 a 4 frases) sobre proposta, sensação e destaque do modelo.
+   - ideal_for: frase direta descrevendo para qual tipo de atleta/uso o tênis é ideal ("Tênis ideal para...").
+   - modalities: lista com 1 a 3 slugs canônicos entre ["road_running","trail_running","basketball","training_gym","tennis_court","volleyball","casual_daily"].
+   - athletes: até 4 atletas reais citados nas fontes usando o modelo (name, sport, note, photo_url opcional). Nunca invente atletas.
+3. Extraia até 8 evidências textuais curtas em source_snippets (field, source_url, snippet com no máximo 240 caracteres copiados ou resumidos fielmente da fonte correspondente).
+4. Avalie a extração em evaluation (approved, reason, missing_fields):
+   - APROVE (approved=true) se as fontes comprovarem pelo menos: cushioning_technology, ao menos 2 materiais principais (entre upper, midsole ou outsole) e no mínimo 1 evidência factual em source_snippets fiel ao texto, sem contradições.
+   - Campos complementares (dimensions em mm como length_mm/width_mm/height_mm/foam_height_mm, outsole_pattern, lining, editorial_description, ideal_for, modalities e athletes) devem ser preenchidos quando constarem nas fontes, mas sua omissão pelo fabricante NÃO deve causar reprovação.
+   - REPROVE (approved=false) apenas se faltar cushioning_technology, se houver menos de 2 materiais principais comprovados ou se os textos não pertencerem ao modelo pesquisado.`
 }

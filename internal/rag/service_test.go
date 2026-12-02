@@ -3,6 +3,8 @@ package rag
 import (
 	"context"
 	"errors"
+	"sistemaTenis/internal/audit"
+	"sistemaTenis/internal/llm"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/product"
 	"strings"
@@ -39,6 +41,21 @@ func (f *fakeRAGShoeRepo) FindByIDs(context.Context, []bson.ObjectID) ([]models.
 }
 func (f *fakeRAGShoeRepo) ListFiltered(context.Context, product.SneakerFilter) ([]models.Tenis, int64, error) {
 	return nil, 0, nil
+}
+func (f *fakeRAGShoeRepo) ListModalitiesWithCount(context.Context) ([]product.ModalityCount, error) {
+	return nil, nil
+}
+func (f *fakeRAGShoeRepo) HoldForHumanVerification(context.Context, bson.ObjectID, string) error {
+	return nil
+}
+func (f *fakeRAGShoeRepo) ListHumanVerification(context.Context) ([]models.Tenis, error) {
+	return nil, nil
+}
+func (f *fakeRAGShoeRepo) ApproveHumanVerification(context.Context, bson.ObjectID, product.HumanVerificationPatch) (*models.Tenis, error) {
+	return nil, nil
+}
+func (f *fakeRAGShoeRepo) RejectHumanVerification(context.Context, bson.ObjectID, string) (*models.Tenis, error) {
+	return nil, nil
 }
 func (f *fakeRAGShoeRepo) ListKnownURLs(context.Context) (map[string]struct{}, error) {
 	return nil, nil
@@ -428,4 +445,118 @@ func TestService_Recommend_NormalizesIDsAndFallbacksWhenLLMOmittedRecs(t *testin
 			t.Fatalf("expected 2 fallback recommendations, got %d", len(res.Recommendations))
 		}
 	})
+}
+
+type fakeSettingsRepo struct {
+	cfg models.SystemSettings
+}
+
+func (f *fakeSettingsRepo) EnsureIndexes(context.Context) error { return nil }
+func (f *fakeSettingsRepo) GetRuntimeSettings(context.Context) (models.SystemSettings, error) {
+	return f.cfg, nil
+}
+func (f *fakeSettingsRepo) SaveRuntimeSettings(_ context.Context, in models.SystemSettings) (models.SystemSettings, error) {
+	f.cfg = in
+	return in, nil
+}
+
+type fakeQueryRewriter struct {
+	res *llm.QueryRewriteResult
+}
+
+func (f *fakeQueryRewriter) RewriteAndExtractQuery(context.Context, string, []string, bool) (*llm.QueryRewriteResult, error) {
+	return f.res, nil
+}
+
+func TestService_QualificationDynamicCardinalityAndCommercialTieBreak(t *testing.T) {
+	id1 := bson.NewObjectID()
+	id2 := bson.NewObjectID()
+	id3 := bson.NewObjectID()
+
+	shoeRepo := &fakeRAGShoeRepo{
+		candidates: []models.Tenis{
+			{ID: id1, Name: "Nike Alpha", Brand: "Nike", Modalities: []string{models.ModalityRoadRunning}, Status: models.StatusVectorized},
+			{ID: id2, Name: "Asics Beta", Brand: "Asics", Modalities: []string{models.ModalityRoadRunning}, Status: models.StatusVectorized},
+			{ID: id3, Name: "Hoka Gamma", Brand: "Hoka", Modalities: []string{models.ModalityRoadRunning}, Status: models.StatusVectorized},
+		},
+	}
+	glossaryRepo := &fakeRAGGlossaryRepo{}
+	embedder := &fakeEmbedder{vec: make([]float32, models.EmbeddingDimensions)}
+
+	t.Run("triggers qualification on vague request when enabled", func(t *testing.T) {
+		svc, _ := NewService(shoeRepo, glossaryRepo, embedder, &fakeRecommender{})
+		svc.SetQueryRewriter(&fakeQueryRewriter{
+			res: &llm.QueryRewriteResult{
+				RewrittenQuery:         "tenis esportivo",
+				NeedsQualification:     true,
+				QualificationQuestions: []string{"Qual modalidade?", "Qual orçamento?"},
+			},
+		})
+		res, err := svc.Recommend(context.Background(), RecommendInput{Message: "quero um tenis", TopK: 5})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !res.IsQualification || len(res.QualificationQuestions) != 2 {
+			t.Fatalf("expected 2 qualification questions, got %+v", res)
+		}
+	})
+
+	t.Run("high adherence >= 90% returns exactly 1 sneaker and commercial tie-break preserves technical %", func(t *testing.T) {
+		recommender := &fakeRecommender{
+			synthesis: &models.RecommendationSynthesis{
+				Answer: "Excelente opção.",
+				Recommendations: []models.RecommendationItem{
+					{SneakerID: id1.Hex(), Justification: "Match 1"},
+					{SneakerID: id2.Hex(), Justification: "Match 2"},
+				},
+			},
+		}
+		svc, _ := NewService(shoeRepo, glossaryRepo, embedder, recommender)
+		svc.SetSettingsRepository(&fakeSettingsRepo{
+			cfg: models.SystemSettings{
+				SimilarityThreshold: 0.70,
+				CommercialPriorities: []models.BrandPriorityRule{
+					{Brand: "Asics", BoostWeight: 0.15, Active: true},
+				},
+			},
+		})
+		res, err := svc.Recommend(context.Background(), RecommendInput{
+			Message:           "Asics Beta road running corrida de rua",
+			Modality:          models.ModalityRoadRunning,
+			SkipQualification: true,
+			TopK:              5,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(res.Recommendations) != 1 {
+			t.Fatalf("expected dynamic cardinality 1 for >=90%% adherence, got %d", len(res.Recommendations))
+		}
+		if res.Recommendations[0].Sneaker.ID != id2 {
+			t.Fatalf("expected Asics Beta promoted first by tie-break/match, got %s", res.Recommendations[0].Sneaker.Name)
+		}
+		if res.Recommendations[0].AdherencePct < 90 {
+			t.Fatalf("expected adherence >= 90, got %d", res.Recommendations[0].AdherencePct)
+		}
+	})
+
+	t.Run("guardrail triggers when threshold exceeds all candidates", func(t *testing.T) {
+		svc, _ := NewService(shoeRepo, glossaryRepo, embedder, &fakeRecommender{})
+		svc.SetSettingsRepository(&fakeSettingsRepo{
+			cfg: models.SystemSettings{SimilarityThreshold: 0.99},
+		})
+		res, err := svc.Recommend(context.Background(), RecommendInput{
+			Message:           "corrida de rua leve",
+			SkipQualification: true,
+			TopK:              5,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(res.Recommendations) != 0 {
+			t.Fatalf("expected 0 recommendations under 0.99 guardrail, got %d", len(res.Recommendations))
+		}
+	})
+
+	_ = audit.FilterAll
 }

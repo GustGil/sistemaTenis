@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/api/middleware"
+	"sistemaTenis/internal/audit"
 	"sistemaTenis/internal/auth"
 	"sistemaTenis/internal/care"
 	"sistemaTenis/internal/discovery"
@@ -17,6 +18,7 @@ import (
 	"sistemaTenis/internal/product"
 	"sistemaTenis/internal/queryGenerator"
 	"sistemaTenis/internal/rag"
+	"sistemaTenis/internal/settings"
 	"strings"
 	"testing"
 	"time"
@@ -83,12 +85,108 @@ func (f *fakeCatalogRepo) ListFiltered(_ context.Context, filter product.Sneaker
 		if filter.Category != "" && s.Category != filter.Category {
 			continue
 		}
+		if filter.Modality != "" {
+			norm := models.NormalizeModality(filter.Modality)
+			matched := false
+			for _, m := range s.Modalities {
+				if m == norm || m == filter.Modality {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		if filter.Search != "" {
+			q := strings.ToLower(strings.TrimSpace(filter.Search))
+			if !strings.Contains(strings.ToLower(s.Name+" "+s.Brand+" "+s.EditorialDescription+" "+s.IdealFor), q) {
+				continue
+			}
+		}
 		if filter.MinCushioning != nil && (s.Ratings == nil || s.Ratings.Cushioning < *filter.MinCushioning) {
 			continue
 		}
 		out = append(out, *s)
 	}
 	return out, int64(len(out)), nil
+}
+
+func (f *fakeCatalogRepo) ListModalitiesWithCount(_ context.Context) ([]product.ModalityCount, error) {
+	counts := make(map[string]int64)
+	for _, s := range f.byID {
+		if s.Status != models.StatusVectorized {
+			continue
+		}
+		for _, m := range s.Modalities {
+			counts[m]++
+		}
+	}
+	out := make([]product.ModalityCount, 0, len(models.StandardModalities))
+	for _, m := range models.StandardModalities {
+		out = append(out, product.ModalityCount{
+			Slug:  m.Slug,
+			Label: m.Label,
+			Count: counts[m.Slug],
+		})
+	}
+	return out, nil
+}
+
+func (f *fakeCatalogRepo) HoldForHumanVerification(_ context.Context, sneakerID bson.ObjectID, reason string) error {
+	s, ok := f.byID[sneakerID]
+	if !ok {
+		return product.ErrShoeNotFound
+	}
+	s.Status = models.StatusHumanVerification
+	s.ConflictReason = reason
+	return nil
+}
+
+func (f *fakeCatalogRepo) ListHumanVerification(_ context.Context) ([]models.Tenis, error) {
+	var out []models.Tenis
+	for _, s := range f.byID {
+		if s.Status == models.StatusHumanVerification {
+			out = append(out, *s)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCatalogRepo) ApproveHumanVerification(_ context.Context, sneakerID bson.ObjectID, patch product.HumanVerificationPatch) (*models.Tenis, error) {
+	s, ok := f.byID[sneakerID]
+	if !ok || s.Status != models.StatusHumanVerification {
+		return nil, product.ErrShoeNotFound
+	}
+	if patch.EditorialDescription != nil {
+		s.EditorialDescription = *patch.EditorialDescription
+	}
+	if patch.IdealFor != nil {
+		s.IdealFor = *patch.IdealFor
+	}
+	if patch.Modalities != nil {
+		s.Modalities = models.NormalizeModalities(patch.Modalities)
+	}
+	s.ConflictReason = ""
+	s.Status = models.StatusDataFullyCollected
+	copyS := *s
+	return &copyS, nil
+}
+
+func (f *fakeCatalogRepo) RejectHumanVerification(_ context.Context, sneakerID bson.ObjectID, reason string) (*models.Tenis, error) {
+	s, ok := f.byID[sneakerID]
+	if !ok || s.Status != models.StatusHumanVerification {
+		return nil, product.ErrShoeNotFound
+	}
+	s.ConflictReason = ""
+	s.LastCollectionError = reason
+	s.EditorialDescription = ""
+	s.IdealFor = ""
+	s.Modalities = nil
+	s.Athletes = nil
+	s.Status = models.StatusGeneratedQueries
+	copyS := *s
+	return &copyS, nil
 }
 
 func (f *fakeCatalogRepo) ListKnownURLs(_ context.Context) (map[string]struct{}, error) {
@@ -849,5 +947,447 @@ func TestPipelineHandlerDiscover(t *testing.T) {
 	r.ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for limit > 20, got %d", badRec.Code)
+	}
+}
+
+type stubAuditRepo struct {
+	audit.Repository
+	lastTurnID   bson.ObjectID
+	lastFeedback string
+}
+
+func (s *stubAuditRepo) RecordFeedback(_ context.Context, turnID bson.ObjectID, _ bson.ObjectID, feedback string) (*models.ChatTurn, error) {
+	s.lastTurnID = turnID
+	s.lastFeedback = feedback
+	return &models.ChatTurn{ID: turnID, Feedback: feedback}, nil
+}
+
+func TestChatFeedbackHandler(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	turnID := bson.NewObjectID()
+	userID := bson.NewObjectID()
+
+	h := NewChatHandler(nil)
+	auditStub := &stubAuditRepo{}
+	h.SetAuditRepository(auditStub)
+
+	r := gin.New()
+	protected := r.Group("/api/v1", func(c *gin.Context) {
+		c.Set(middleware.ContextUserIDKey, userID.Hex())
+		c.Set(middleware.ContextRoleKey, models.RoleUser)
+		c.Next()
+	})
+	h.RegisterRoutes(nil, protected, nil)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/chat/turns/"+turnID.Hex()+"/feedback", strings.NewReader(`{"feedback":"useful"}`))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on feedback, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if auditStub.lastFeedback != models.FeedbackUseful || auditStub.lastTurnID != turnID {
+		t.Fatalf("unexpected feedback recorded: %q / %s", auditStub.lastFeedback, auditStub.lastTurnID.Hex())
+	}
+
+	badRec := httptest.NewRecorder()
+	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/chat/turns/"+turnID.Hex()+"/feedback", strings.NewReader(`{"feedback":"invalid"}`))
+	badReq.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid feedback, got %d", badRec.Code)
+	}
+}
+
+func TestSneakerModalitiesSearchAndExtendedCompare(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := newFakeCatalogRepo()
+
+	id1 := bson.NewObjectID()
+	id2 := bson.NewObjectID()
+	id3 := bson.NewObjectID()
+	idDraft := bson.NewObjectID()
+
+	repo.byID[id1] = &models.Tenis{
+		ID:         id1,
+		Name:       "Nike Pegasus 41",
+		Brand:      "Nike",
+		Category:   "Corrida",
+		Price:      "R$ 899,90",
+		Status:     models.StatusVectorized,
+		Modalities: []string{models.ModalityRoadRunning},
+		IdealFor:   "Corridas diárias no asfalto",
+		Ratings:    &models.Ratings{Cushioning: 88, Grip: 82, Comfort: 90, Weight: 80, Durability: 86},
+	}
+	repo.byID[id2] = &models.Tenis{
+		ID:         id2,
+		Name:       "ASICS Novablast 4",
+		Brand:      "ASICS",
+		Category:   "Corrida",
+		Price:      "R$ 999,90",
+		Status:     models.StatusVectorized,
+		Modalities: []string{models.ModalityRoadRunning},
+		IdealFor:   "Treinos de rodagem e longões",
+		Ratings:    &models.Ratings{Cushioning: 94, Grip: 80, Comfort: 92, Weight: 85, Durability: 84},
+	}
+	repo.byID[id3] = &models.Tenis{
+		ID:         id3,
+		Name:       "HOKA Clifton 9",
+		Brand:      "HOKA",
+		Category:   "Corrida",
+		Price:      "R$ 1.099,90",
+		Status:     models.StatusVectorized,
+		Modalities: []string{models.ModalityRoadRunning},
+		Ratings:    &models.Ratings{Cushioning: 92, Grip: 78, Comfort: 91, Weight: 82, Durability: 80},
+	}
+	// Não vetorizado não deve contar em /modalities.
+	repo.byID[idDraft] = &models.Tenis{
+		ID:         idDraft,
+		Name:       "Draft Trail",
+		Status:     models.StatusHumanVerification,
+		Modalities: []string{models.ModalityTrailRunning},
+	}
+
+	h := NewSneakerHandler(repo)
+	r := gin.New()
+	pub := r.Group("/api/v1")
+	adm := r.Group("/api/v1")
+	h.RegisterRoutes(pub, pub, adm)
+
+	// 1. GET /api/v1/sneakers/modalities
+	modRec := httptest.NewRecorder()
+	r.ServeHTTP(modRec, httptest.NewRequest(http.MethodGet, "/api/v1/sneakers/modalities", nil))
+	if modRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on modalities, got %d: %s", modRec.Code, modRec.Body.String())
+	}
+	var modResp struct {
+		Data []product.ModalityCount `json:"data"`
+	}
+	if err := json.Unmarshal(modRec.Body.Bytes(), &modResp); err != nil {
+		t.Fatalf("unmarshal modalities failed: %v", err)
+	}
+	var roadCount, trailCount int64
+	for _, m := range modResp.Data {
+		if m.Slug == models.ModalityRoadRunning {
+			roadCount = m.Count
+		}
+		if m.Slug == models.ModalityTrailRunning {
+			trailCount = m.Count
+		}
+	}
+	if roadCount != 3 || trailCount != 0 {
+		t.Fatalf("expected road_running=3 and trail_running=0, got road=%d trail=%d", roadCount, trailCount)
+	}
+
+	// 2. GET /api/v1/sneakers?modality=road_running&search=Pegasus
+	listRec := httptest.NewRecorder()
+	r.ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/api/v1/sneakers?modality=road_running&search=Pegasus", nil))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on filtered list, got %d", listRec.Code)
+	}
+	var listResp struct {
+		Data []models.Tenis `json:"data"`
+	}
+	_ = json.Unmarshal(listRec.Body.Bytes(), &listResp)
+	if len(listResp.Data) != 1 || listResp.Data[0].ID != id1 {
+		t.Fatalf("expected only Pegasus 41, got %+v", listResp.Data)
+	}
+
+	// 3. POST /api/v1/sneakers/compare
+	cmpBody := fmt.Sprintf(`{"ids":[%q,%q]}`, id1.Hex(), id2.Hex())
+	cmpRec := httptest.NewRecorder()
+	cmpReq := httptest.NewRequest(http.MethodPost, "/api/v1/sneakers/compare", strings.NewReader(cmpBody))
+	cmpReq.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(cmpRec, cmpReq)
+	if cmpRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on POST compare, got %d: %s", cmpRec.Code, cmpRec.Body.String())
+	}
+	var cmpResp struct {
+		Data struct {
+			OverallWinnerID  string            `json:"overall_winner_id"`
+			AttributeWinners map[string]string `json:"attribute_winners"`
+			SuggestedPairs   []struct {
+				ID string `json:"id"`
+			} `json:"suggested_pairs"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(cmpRec.Body.Bytes(), &cmpResp); err != nil {
+		t.Fatalf("unmarshal compare failed: %v", err)
+	}
+	if cmpResp.Data.OverallWinnerID != id2.Hex() {
+		t.Fatalf("expected Novablast 4 (%s) as overall winner, got %s", id2.Hex(), cmpResp.Data.OverallWinnerID)
+	}
+	if cmpResp.Data.AttributeWinners["grip"] != id1.Hex() || cmpResp.Data.AttributeWinners["cushioning"] != id2.Hex() {
+		t.Fatalf("unexpected attribute winners: %+v", cmpResp.Data.AttributeWinners)
+	}
+	if len(cmpResp.Data.SuggestedPairs) == 0 || cmpResp.Data.SuggestedPairs[0].ID != id3.Hex() {
+		t.Fatalf("expected HOKA Clifton 9 (%s) as suggested pair, got %+v", id3.Hex(), cmpResp.Data.SuggestedPairs)
+	}
+}
+
+func TestPipelineHumanVerificationEndpoints(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := newFakeCatalogRepo()
+
+	idApprove := bson.NewObjectID()
+	idReject := bson.NewObjectID()
+	repo.byID[idApprove] = &models.Tenis{
+		ID:             idApprove,
+		Name:           "Nike Vaporfly 3",
+		Status:         models.StatusHumanVerification,
+		ConflictReason: "Conflito de drop entre fontes",
+	}
+	repo.byID[idReject] = &models.Tenis{
+		ID:                   idReject,
+		Name:                 "Saucony Endorphin Pro 4",
+		Status:               models.StatusHumanVerification,
+		ConflictReason:       "Dados incompletos de entressola",
+		EditorialDescription: "Descrição antiga",
+	}
+
+	ctrl := pipeline.NewController(func(context.Context, func(queryGenerator.PipelineEvent)) error { return nil }, nil)
+	h := NewPipelineHandler(ctrl, repo, nil)
+	r := gin.New()
+	adm := r.Group("/api/v1")
+	h.RegisterRoutes(nil, nil, adm)
+
+	// 1. GET /api/v1/pipeline/human-verification
+	listRec := httptest.NewRecorder()
+	r.ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/api/v1/pipeline/human-verification", nil))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on list human-verification, got %d: %s", listRec.Code, listRec.Body.String())
+	}
+	var listResp struct {
+		Data []models.Tenis `json:"data"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("unmarshal human-verification failed: %v", err)
+	}
+	if len(listResp.Data) != 2 {
+		t.Fatalf("expected 2 items in HUMAN_VERIFICATION, got %d", len(listResp.Data))
+	}
+
+	// 2. POST /api/v1/pipeline/human-verification/:id/approve with manual edit
+	appRec := httptest.NewRecorder()
+	appBody := `{"editorial_description":"Tênis de placa de carbono revisado","ideal_for":"Provas de 10k a maratona","modalities":["road_running"]}`
+	appReq := httptest.NewRequest(http.MethodPost, "/api/v1/pipeline/human-verification/"+idApprove.Hex()+"/approve", strings.NewReader(appBody))
+	appReq.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(appRec, appReq)
+	if appRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on approve, got %d: %s", appRec.Code, appRec.Body.String())
+	}
+	approved := repo.byID[idApprove]
+	if approved.Status != models.StatusDataFullyCollected || approved.ConflictReason != "" {
+		t.Fatalf("expected approved item to advance to data fully collected without conflict_reason, got status=%q reason=%q", approved.Status, approved.ConflictReason)
+	}
+	if approved.IdealFor != "Provas de 10k a maratona" {
+		t.Fatalf("expected manual ideal_for edit applied, got %q", approved.IdealFor)
+	}
+
+	// 3. POST /api/v1/pipeline/human-verification/:id/reject
+	rejRec := httptest.NewRecorder()
+	rejReq := httptest.NewRequest(http.MethodPost, "/api/v1/pipeline/human-verification/"+idReject.Hex()+"/reject", strings.NewReader(`{"reason":"Fontes incorretas"}`))
+	rejReq.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(rejRec, rejReq)
+	if rejRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on reject, got %d: %s", rejRec.Code, rejRec.Body.String())
+	}
+	rejected := repo.byID[idReject]
+	if rejected.Status != models.StatusGeneratedQueries || rejected.EditorialDescription != "" {
+		t.Fatalf("expected rejected item to return to generated queries and clear extraction, got status=%q desc=%q", rejected.Status, rejected.EditorialDescription)
+	}
+}
+
+type fakeSettingsRepo struct {
+	cfg models.SystemSettings
+}
+
+func (f *fakeSettingsRepo) EnsureIndexes(context.Context) error { return nil }
+func (f *fakeSettingsRepo) GetRuntimeSettings(context.Context) (models.SystemSettings, error) {
+	return f.cfg, nil
+}
+func (f *fakeSettingsRepo) SaveRuntimeSettings(_ context.Context, input models.SystemSettings) (models.SystemSettings, error) {
+	norm, err := settings.ValidateAndNormalize(input)
+	if err != nil {
+		return models.SystemSettings{}, err
+	}
+	f.cfg = norm
+	return norm, nil
+}
+
+type fakeAdminAuditRepo struct {
+	audit.Repository
+	sessions []models.ChatSession
+	turns    map[bson.ObjectID][]models.ChatTurn
+}
+
+func (f *fakeAdminAuditRepo) ListSessions(_ context.Context, filter string, _, _ int64) ([]models.ChatSession, int64, error) {
+	var out []models.ChatSession
+	for _, s := range f.sessions {
+		switch filter {
+		case audit.FilterPositive:
+			if s.LastFeedback == models.FeedbackUseful {
+				out = append(out, s)
+			}
+		case audit.FilterNegative:
+			if s.LastFeedback == models.FeedbackNotUseful {
+				out = append(out, s)
+			}
+		case audit.FilterNone:
+			if s.LastFeedback == "" {
+				out = append(out, s)
+			}
+		case audit.FilterAttention:
+			if s.RequiresAttention {
+				out = append(out, s)
+			}
+		case audit.FilterGuardrail:
+			if s.HasGuardrailTrigger {
+				out = append(out, s)
+			}
+		default:
+			out = append(out, s)
+		}
+	}
+	return out, int64(len(out)), nil
+}
+
+func (f *fakeAdminAuditRepo) GetSessionDetail(_ context.Context, sessionID bson.ObjectID) (*audit.SessionDetail, error) {
+	for _, s := range f.sessions {
+		if s.ID == sessionID {
+			return &audit.SessionDetail{Session: s, Turns: f.turns[sessionID]}, nil
+		}
+	}
+	return nil, audit.ErrSessionNotFound
+}
+
+type stubDiagRecommender struct{}
+
+func (s *stubDiagRecommender) Recommend(_ context.Context, input rag.RecommendInput) (*rag.RecommendationResult, error) {
+	return &rag.RecommendationResult{
+		SessionID:       bson.NewObjectID().Hex(),
+		TurnID:          bson.NewObjectID().Hex(),
+		Answer:          "Recomendação teste",
+		Recommendations: []rag.RecommendedSneaker{},
+		RAGDiagnostics: &rag.RAGDiagnostics{
+			RewrittenQuery:      input.Message,
+			SimilarityThreshold: 0.72,
+			Chunks: []models.RetrievedChunk{
+				{SneakerName: "Nike Pegasus 41", SimilarityScore: 0.89, Excerpt: "Amortecimento ReactX"},
+			},
+			Latency:             models.TurnLatency{VectorSearchMS: 12, LLMGenerationMS: 120, TotalMS: 140},
+		},
+	}, nil
+}
+
+func TestAdminSettingsAndChatAuditsRBACAndContracts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	sRepo := &fakeSettingsRepo{cfg: models.DefaultSystemSettings()}
+	sessID1 := bson.NewObjectID()
+	sessID2 := bson.NewObjectID()
+	aRepo := &fakeAdminAuditRepo{
+		sessions: []models.ChatSession{
+			{ID: sessID1, UserEmail: "a@test.com", LastFeedback: models.FeedbackNotUseful, RequiresAttention: true, HasGuardrailTrigger: true},
+			{ID: sessID2, UserEmail: "b@test.com", LastFeedback: models.FeedbackUseful},
+		},
+		turns: map[bson.ObjectID][]models.ChatTurn{
+			sessID1: {{ID: bson.NewObjectID(), SessionID: sessID1, UserMessage: "Oi", AssistantAnswer: "Olá"}},
+		},
+	}
+
+	adminH := NewAdminHandler(sRepo, aRepo)
+	chatH := NewChatHandler(&stubDiagRecommender{})
+
+	router := api.NewRouter(api.RouterConfig{
+		RequireAuth: func(c *gin.Context) {
+			role := c.GetHeader("X-Test-Role")
+			if role == "" {
+				role = models.RoleUser
+			}
+			c.Set(middleware.ContextUserIDKey, bson.NewObjectID().Hex())
+			c.Set(middleware.ContextEmailKey, "tester@test.com")
+			c.Set(middleware.ContextRoleKey, role)
+			c.Next()
+		},
+		RequireAdmin: middleware.RequireAdmin(),
+		Registrars:   []api.RouteRegistrar{adminH, chatH},
+	})
+
+	// 1. Non-admin gets 403 on all /admin endpoints
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/admin/settings"},
+		{http.MethodPut, "/api/v1/admin/settings"},
+		{http.MethodGet, "/api/v1/admin/chat-audits"},
+		{http.MethodGet, "/api/v1/admin/chat-audits/" + sessID1.Hex()},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"similarity_threshold":0.8}`))
+		req.Header.Set("X-Test-Role", models.RoleUser)
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for non-admin on %s %s, got %d", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// 2. Admin GET & PUT /api/v1/admin/settings
+	putRec := httptest.NewRecorder()
+	putReq := httptest.NewRequest(http.MethodPut, "/api/v1/admin/settings", strings.NewReader(`{"similarity_threshold":0.82,"commercial_priorities":[{"brand":"Nike","boost_weight":0.2,"active":true}]}`))
+	putReq.Header.Set("Content-Type", "application/json")
+	putReq.Header.Set("X-Test-Role", models.RoleAdmin)
+	router.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT settings, got %d: %s", putRec.Code, putRec.Body.String())
+	}
+	if sRepo.cfg.SimilarityThreshold != 0.82 || len(sRepo.cfg.CommercialPriorities) != 1 {
+		t.Fatalf("expected updated settings persisted, got %+v", sRepo.cfg)
+	}
+
+	// 3. Admin GET /api/v1/admin/chat-audits across the 5 filters + detail
+	for _, f := range []string{audit.FilterPositive, audit.FilterNegative, audit.FilterNone, audit.FilterAttention, audit.FilterGuardrail} {
+		audRec := httptest.NewRecorder()
+		audReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/chat-audits?filter="+f, nil)
+		audReq.Header.Set("X-Test-Role", models.RoleAdmin)
+		router.ServeHTTP(audRec, audReq)
+		if audRec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on chat-audits filter=%s, got %d", f, audRec.Code)
+		}
+	}
+	detRec := httptest.NewRecorder()
+	detReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/chat-audits/"+sessID1.Hex(), nil)
+	detReq.Header.Set("X-Test-Role", models.RoleAdmin)
+	router.ServeHTTP(detRec, detReq)
+	if detRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on chat-audit detail, got %d", detRec.Code)
+	}
+
+	// 4. rag_diagnostics visibility: visible for admin, stripped for regular user
+	chatBody := `{"message":"Quero um tênis de corrida"}`
+	userChatRec := httptest.NewRecorder()
+	userChatReq := httptest.NewRequest(http.MethodPost, "/api/v1/chat/recommendations", strings.NewReader(chatBody))
+	userChatReq.Header.Set("Content-Type", "application/json")
+	userChatReq.Header.Set("X-Test-Role", models.RoleUser)
+	router.ServeHTTP(userChatRec, userChatReq)
+	var userChatResp struct {
+		Data map[string]any `json:"data"`
+	}
+	_ = json.Unmarshal(userChatRec.Body.Bytes(), &userChatResp)
+	if _, hasDiag := userChatResp.Data["rag_diagnostics"]; hasDiag {
+		t.Fatalf("expected rag_diagnostics stripped for non-admin user, got %+v", userChatResp.Data["rag_diagnostics"])
+	}
+
+	adminChatRec := httptest.NewRecorder()
+	adminChatReq := httptest.NewRequest(http.MethodPost, "/api/v1/chat/recommendations", strings.NewReader(chatBody))
+	adminChatReq.Header.Set("Content-Type", "application/json")
+	adminChatReq.Header.Set("X-Test-Role", models.RoleAdmin)
+	router.ServeHTTP(adminChatRec, adminChatReq)
+	var adminChatResp struct {
+		Data map[string]any `json:"data"`
+	}
+	_ = json.Unmarshal(adminChatRec.Body.Bytes(), &adminChatResp)
+	if adminChatResp.Data["rag_diagnostics"] == nil {
+		t.Fatal("expected rag_diagnostics populated for admin user")
 	}
 }

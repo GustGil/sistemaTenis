@@ -71,4 +71,13 @@ test('i18n normalizeLang, translate e helpers localizam PT/EN com interpolação
   const enStage = computeStageProgress({ status: 'pending', progress: 10 }, 1, 'en')
   assert.match(enStage.nextLabel, /Stage 2/)
   assert.match(getStageTargetLabels('en').pending, /Stage 1/)
+
+  assert.equal(translate('pt', 'chat.skipQualification'), 'Recomendar direto')
+  assert.equal(translate('en', 'chat.skipQualification'), 'Recommend directly')
+  assert.equal(translate('pt', 'chat.adherence', { pct: 91 }), 'Aderência: 91%')
+  assert.equal(translate('en', 'chat.adherence', { pct: 91 }), 'Match: 91%')
+  assert.equal(translate('pt', 'modalities.road_running'), 'Corrida de Rua')
+  assert.equal(translate('en', 'modalities.road_running'), 'Road Running')
+  assert.equal(translate('pt', 'adminGov.humanVerification'), 'Verificação Humana')
+  assert.equal(translate('en', 'adminGov.humanVerification'), 'Human Verification')
 })

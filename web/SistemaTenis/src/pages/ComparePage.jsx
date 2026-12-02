@@ -27,7 +27,12 @@ export function ComparePage({
     return Array.from(new Set(compareIds)).slice(0, 4)
   }, [searchQuery, compareIds])
 
-  const [data, setData] = useState({ sneakers: [], winners: {} })
+  const [data, setData] = useState({
+    sneakers: [],
+    winners: {},
+    overall_winner_id: '',
+    suggested_pairs: [],
+  })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [focusedShoeId, setFocusedShoeId] = useState(null)
@@ -35,7 +40,7 @@ export function ComparePage({
 
   useEffect(() => {
     if (effectiveIds.length < 2) {
-      setData({ sneakers: [], winners: {} })
+      setData({ sneakers: [], winners: {}, overall_winner_id: '', suggested_pairs: [] })
       setError('')
       return
     }
@@ -48,7 +53,9 @@ export function ComparePage({
         if (!active) return
         setData({
           sneakers: Array.isArray(res?.sneakers) ? res.sneakers : [],
-          winners: res?.winners || {},
+          winners: res?.attribute_winners || res?.winners || {},
+          overall_winner_id: res?.overall_winner_id || '',
+          suggested_pairs: Array.isArray(res?.suggested_pairs) ? res.suggested_pairs : [],
         })
       })
       .catch((err) => {
@@ -172,6 +179,7 @@ export function ComparePage({
               <div className="mt-6 space-y-2">
                 {radarSeries.map((entry) => {
                   const isFocused = focusedShoeId === entry.id
+                  const isOverallWinner = data.overall_winner_id && data.overall_winner_id === entry.id
                   return (
                     <div
                       key={entry.id}
@@ -180,7 +188,9 @@ export function ComparePage({
                       className={`flex items-center justify-between gap-3 border px-4 py-3 transition-colors duration-150 ${
                         isFocused
                           ? 'border-[#C8FF00] bg-[#FFFFFF]/12'
-                          : 'border-[#FFFFFF]/10 bg-[#FFFFFF]/[0.04]'
+                          : isOverallWinner
+                            ? 'border-[#C8FF00]/60 bg-[#C8FF00]/[0.08]'
+                            : 'border-[#FFFFFF]/10 bg-[#FFFFFF]/[0.04]'
                       }`}
                     >
                       <button
@@ -197,6 +207,11 @@ export function ComparePage({
                         <span className="font-display truncate text-xl font-bold uppercase text-[#FFFFFF]">
                           {entry.name}
                         </span>
+                        {isOverallWinner && (
+                          <span className="shrink-0 bg-[#C8FF00] px-2 py-0.5 font-mono-tech text-[10px] font-extrabold uppercase text-[#0C0C0D]">
+                            ★ {lang === 'en' ? 'Best Choice' : 'Melhor Escolha'}
+                          </span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -225,6 +240,37 @@ export function ComparePage({
           </section>
 
           <div className="divide-y divide-[#0C0C0D]/12 bg-[#FFFFFF] md:hidden">
+            <div className="space-y-3 p-5">
+              <h3 className="font-mono-tech text-xs font-bold uppercase tracking-widest text-[#3A5200]">
+                {lang === 'en' ? 'IDEAL FOR...' : 'TÊNIS IDEAL PARA...'}
+              </h3>
+              {data.sneakers.map((shoe) => {
+                const isOverallWinner =
+                  data.overall_winner_id && data.overall_winner_id === shoe.id
+                return (
+                  <div
+                    key={shoe.id}
+                    className={`border p-3 ${
+                      isOverallWinner
+                        ? 'border-[#0C0C0D] bg-[#C8FF00]/15'
+                        : 'border-[#0C0C0D]/10 bg-[#F4F4F0]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-display text-lg font-extrabold uppercase text-[#0C0C0D]">
+                        {shoe.name}
+                      </span>
+                      {isOverallWinner && (
+                        <span className="bg-[#0C0C0D] px-2 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-[#C8FF00]">
+                          ★ {lang === 'en' ? 'Best Choice' : 'Melhor Escolha'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-[#636369]">{shoe.ideal_for || '—'}</p>
+                  </div>
+                )
+              })}
+            </div>
             {ratingMetrics.map((metric) => {
               const winnerId = data.winners?.[metric.key]
               return (
@@ -260,18 +306,29 @@ export function ComparePage({
                   </th>
                   {data.sneakers.map((shoe, idx) => {
                     const color = RADAR_PALETTE[idx % RADAR_PALETTE.length]
+                    const isOverallWinner =
+                      data.overall_winner_id && data.overall_winner_id === shoe.id
                     return (
                       <th
                         key={shoe.id}
                         onPointerEnter={() => setFocusedShoeId(shoe.id)}
                         onPointerLeave={() => setFocusedShoeId(null)}
-                        className="border-l border-[#0C0C0D]/10 p-5 align-top"
+                        className={`border-l border-[#0C0C0D]/10 p-5 align-top ${
+                          isOverallWinner ? 'bg-[#C8FF00]/15' : ''
+                        }`}
                       >
-                        <div className="flex items-center gap-2">
-                          <span className="h-2.5 w-2.5" style={{ backgroundColor: color }} />
-                          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#636369]">
-                            {shoe.brand || 'SPEC'}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="h-2.5 w-2.5" style={{ backgroundColor: color }} />
+                            <span className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#636369]">
+                              {shoe.brand || 'SPEC'}
+                            </span>
+                          </div>
+                          {isOverallWinner && (
+                            <span className="bg-[#0C0C0D] px-2 py-0.5 font-mono-tech text-[10px] font-extrabold uppercase text-[#C8FF00]">
+                              ★ {lang === 'en' ? 'Best Choice' : 'Melhor Escolha'}
+                            </span>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -369,9 +426,82 @@ export function ComparePage({
                     </td>
                   ))}
                 </tr>
+
+                <tr>
+                  <td className="bg-[#F4F4F0]/50 p-5 font-mono-tech text-xs font-bold uppercase text-[#3A5200]">
+                    {lang === 'en' ? 'Ideal For...' : 'Tênis ideal para...'}
+                  </td>
+                  {data.sneakers.map((shoe) => (
+                    <td
+                      key={shoe.id}
+                      className="border-l border-[#0C0C0D]/10 p-5 text-xs leading-relaxed text-[#0C0C0D]"
+                    >
+                      {shoe.ideal_for || '—'}
+                    </td>
+                  ))}
+                </tr>
               </tbody>
             </table>
           </div>
+
+          {data.suggested_pairs.length > 0 && (
+            <section className="border-b border-[#0C0C0D]/12 bg-[#FFFFFF] px-6 py-8 sm:px-10">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0C0C0D]/10 pb-3">
+                <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
+                  {lang === 'en' ? 'RECOMMENDED COMPARISONS' : 'COMPARAÇÕES RECOMENDADAS'}
+                </h2>
+                <span className="font-mono-tech text-[10px] text-[#636369]">
+                  {lang === 'en'
+                    ? 'Add up to 4 models to the arena'
+                    : 'Adicione até 4 modelos na arena'}
+                </span>
+              </div>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {data.suggested_pairs.map((pair) => {
+                  const nextIds =
+                    effectiveIds.length < 4
+                      ? [...effectiveIds, pair.id]
+                      : [...effectiveIds.slice(0, 3), pair.id]
+                  return (
+                    <article
+                      key={pair.id}
+                      className="flex flex-col justify-between border border-[#0C0C0D]/12 bg-[#F4F4F0] p-4"
+                    >
+                      <div>
+                        <span className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#636369]">
+                          {pair.brand || 'MODEL'}
+                        </span>
+                        <h3 className="font-display mt-1 text-xl font-extrabold uppercase text-[#0C0C0D]">
+                          {pair.name}
+                        </h3>
+                        {pair.ideal_for && (
+                          <p className="mt-1.5 text-xs text-[#636369]">{pair.ideal_for}</p>
+                        )}
+                      </div>
+                      <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#0C0C0D]/10 pt-3">
+                        <span className="font-mono-tech text-xs font-bold text-[#0C0C0D]">
+                          {pair.price || '—'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate(`/compare?ids=${nextIds.join(',')}`)}
+                          className="pressable bg-[#0C0C0D] px-3 py-1.5 font-mono-tech text-[11px] font-bold uppercase text-[#C8FF00]"
+                        >
+                          {effectiveIds.length < 4
+                            ? lang === 'en'
+                              ? '+ Add to Arena'
+                              : '+ Adicionar à Arena'
+                            : lang === 'en'
+                              ? 'Swap & Compare'
+                              : 'Trocar & Comparar'}
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </section>
+          )}
         </div>
       )}
     </div>
