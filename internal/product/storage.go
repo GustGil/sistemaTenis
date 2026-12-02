@@ -28,6 +28,8 @@ type SneakerFilter struct {
 	Page          int64
 	Limit         int64
 	Category      string
+	Modality      string
+	Search        string
 	Brand         string
 	MinPriceCents *int64
 	MaxPriceCents *int64
@@ -38,6 +40,27 @@ type SneakerFilter struct {
 	MinDurability *int
 }
 
+// ModalityCount representa uma modalidade canônica com a quantidade de tênis vetorizados associados.
+type ModalityCount struct {
+	Slug  string `json:"slug"`
+	Label string `json:"label"`
+	Count int64  `json:"count"`
+}
+
+// HumanVerificationPatch representa edições manuais opcionais ao aprovar um item em HUMAN_VERIFICATION.
+type HumanVerificationPatch struct {
+	Name                 *string                `json:"name,omitempty"`
+	Brand                *string                `json:"brand,omitempty"`
+	Price                *string                `json:"price,omitempty"`
+	Category             *string                `json:"category,omitempty"`
+	EditorialDescription *string                `json:"editorial_description,omitempty"`
+	IdealFor             *string                `json:"ideal_for,omitempty"`
+	Modalities           []string               `json:"modalities,omitempty"`
+	Athletes             []models.AthleteRef    `json:"athletes,omitempty"`
+	TechnicalSpecs       *models.TechnicalSpecs `json:"technical_specs,omitempty"`
+	Dimensions           *models.Dimensions     `json:"dimensions,omitempty"`
+}
+
 // ShoeRepository define o contrato de persistência idempotente e CRUD completo para produtos.
 type ShoeRepository interface {
 	EnsureIndexes(ctx context.Context) error
@@ -46,6 +69,11 @@ type ShoeRepository interface {
 	FindByURL(ctx context.Context, canonicalURL string) (*models.Tenis, error)
 	FindByIDs(ctx context.Context, ids []bson.ObjectID) ([]models.Tenis, error)
 	ListFiltered(ctx context.Context, filter SneakerFilter) ([]models.Tenis, int64, error)
+	ListModalitiesWithCount(ctx context.Context) ([]ModalityCount, error)
+	HoldForHumanVerification(ctx context.Context, sneakerID bson.ObjectID, reason string) error
+	ListHumanVerification(ctx context.Context) ([]models.Tenis, error)
+	ApproveHumanVerification(ctx context.Context, sneakerID bson.ObjectID, patch HumanVerificationPatch) (*models.Tenis, error)
+	RejectHumanVerification(ctx context.Context, sneakerID bson.ObjectID, reason string) (*models.Tenis, error)
 	ListKnownURLs(ctx context.Context) (map[string]struct{}, error)
 	Update(ctx context.Context, id bson.ObjectID, shoe *models.Tenis) error
 	DeleteByID(ctx context.Context, id bson.ObjectID) error
@@ -100,8 +128,15 @@ func (r *MongoShoeRepository) EnsureIndexes(ctx context.Context) error {
 		},
 		Options: options.Index().SetName("idx_shoe_catalog_filter"),
 	}
+	modalityIndex := mongo.IndexModel{
+		Keys: bson.D{
+			{Key: "modalities", Value: 1},
+			{Key: "status", Value: 1},
+		},
+		Options: options.Index().SetName("idx_shoe_modalities_status"),
+	}
 
-	if _, err := col.Indexes().CreateMany(ctx, []mongo.IndexModel{urlIndex, statusIndex, catalogIndex}); err != nil {
+	if _, err := col.Indexes().CreateMany(ctx, []mongo.IndexModel{urlIndex, statusIndex, catalogIndex, modalityIndex}); err != nil {
 		return fmt.Errorf("erro ao criar índices em %s (verifique eventuais URLs duplicadas pré-existentes): %w", SneakersCollection, err)
 	}
 
@@ -285,12 +320,28 @@ func (r *MongoShoeRepository) ListFiltered(ctx context.Context, f SneakerFilter)
 		limit = 100
 	}
 
-	query := bson.M{}
+	query := bson.M{
+		"status": bson.M{"$ne": models.StatusHumanVerification},
+	}
 	if strings.TrimSpace(f.Category) != "" {
 		query["category"] = strings.TrimSpace(f.Category)
 	}
+	if modSlug := models.NormalizeModality(f.Modality); modSlug != "" {
+		query["modalities"] = modSlug
+	} else if strings.TrimSpace(f.Modality) != "" {
+		query["modalities"] = strings.TrimSpace(f.Modality)
+	}
 	if strings.TrimSpace(f.Brand) != "" {
-		query["brand"] = strings.TrimSpace(f.Brand)
+		query["brand"] = bson.M{"$regex": strings.TrimSpace(f.Brand), "$options": "i"}
+	}
+	if searchTerm := strings.TrimSpace(f.Search); searchTerm != "" {
+		pattern := bson.M{"$regex": searchTerm, "$options": "i"}
+		query["$or"] = []bson.M{
+			{"name": pattern},
+			{"brand": pattern},
+			{"editorial_description": pattern},
+			{"ideal_for": pattern},
+		}
 	}
 	if f.MinPriceCents != nil || f.MaxPriceCents != nil {
 		priceRange := bson.M{}
@@ -478,6 +529,18 @@ func (r *MongoShoeRepository) SaveExtractedSpecs(ctx context.Context, sneakerID 
 	}
 	if normalizedSnippets := models.NormalizeSourceSnippets(specs.SourceSnippets); len(normalizedSnippets) > 0 {
 		setFields["source_snippets"] = normalizedSnippets
+	}
+	if desc := strings.TrimSpace(specs.EditorialDescription); desc != "" {
+		setFields["editorial_description"] = desc
+	}
+	if ideal := strings.TrimSpace(specs.IdealFor); ideal != "" {
+		setFields["ideal_for"] = ideal
+	}
+	if mods := models.NormalizeModalities(specs.Modalities); len(mods) > 0 {
+		setFields["modalities"] = mods
+	}
+	if len(specs.Athletes) > 0 {
+		setFields["athletes"] = specs.Athletes
 	}
 	if candidateImg := strings.TrimSpace(specs.ImageURL); candidateImg != "" {
 		existing, err := r.GetByID(ctx, sneakerID)
@@ -1090,6 +1153,218 @@ func (r *MongoShoeRepository) VectorSearch(ctx context.Context, queryVector []fl
 		results = []models.Tenis{}
 	}
 	return results, nil
+}
+
+// ListModalitiesWithCount retorna as modalidades canônicas com a contagem de tênis vetorizados.
+func (r *MongoShoeRepository) ListModalitiesWithCount(ctx context.Context) ([]ModalityCount, error) {
+	if r == nil || r.db == nil {
+		return nil, fmt.Errorf("repositório MongoDB não inicializado")
+	}
+
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"status": models.StatusVectorized}}},
+		{{Key: "$unwind", Value: "$modalities"}},
+		{{Key: "$group", Value: bson.M{"_id": "$modalities", "count": bson.M{"$sum": 1}}}},
+	}
+
+	cursor, err := r.db.Collection(SneakersCollection).Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao agregar modalidades do catálogo: %w", err)
+	}
+	defer cursor.Close(ctx)
+
+	type aggRow struct {
+		ID    string `bson:"_id"`
+		Count int64  `bson:"count"`
+	}
+	var rows []aggRow
+	if err := cursor.All(ctx, &rows); err != nil {
+		return nil, fmt.Errorf("erro ao decodificar contagem de modalidades: %w", err)
+	}
+
+	counts := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		slug := models.NormalizeModality(row.ID)
+		if slug == "" {
+			slug = strings.TrimSpace(row.ID)
+		}
+		if slug != "" {
+			counts[slug] += row.Count
+		}
+	}
+
+	out := make([]ModalityCount, 0, len(models.StandardModalities))
+	for _, m := range models.StandardModalities {
+		out = append(out, ModalityCount{
+			Slug:  m.Slug,
+			Label: m.Label,
+			Count: counts[m.Slug],
+		})
+	}
+	return out, nil
+}
+
+// HoldForHumanVerification retém o tênis em HUMAN_VERIFICATION com o motivo do conflito/ausência crítica.
+func (r *MongoShoeRepository) HoldForHumanVerification(ctx context.Context, sneakerID bson.ObjectID, reason string) error {
+	if r == nil || r.db == nil {
+		return fmt.Errorf("repositório MongoDB não inicializado")
+	}
+	if sneakerID.IsZero() {
+		return fmt.Errorf("sneaker_id inválido")
+	}
+	now := time.Now().UTC()
+	res, err := r.db.Collection(SneakersCollection).UpdateOne(
+		ctx,
+		bson.M{"_id": sneakerID},
+		bson.M{
+			"$set": bson.M{
+				"status":          models.StatusHumanVerification,
+				"conflict_reason": strings.TrimSpace(reason),
+				"updated_at":      now,
+			},
+			"$unset": bson.M{
+				"collection_started_at": "",
+				"validation_started_at": "",
+			},
+		},
+	)
+	if err != nil {
+		return fmt.Errorf("erro ao reter tênis %s para verificação humana: %w", sneakerID.Hex(), err)
+	}
+	if res.MatchedCount == 0 {
+		return ErrShoeNotFound
+	}
+	return nil
+}
+
+// ListHumanVerification retorna todos os tênis retidos na fila de verificação humana.
+func (r *MongoShoeRepository) ListHumanVerification(ctx context.Context) ([]models.Tenis, error) {
+	if r == nil || r.db == nil {
+		return nil, fmt.Errorf("repositório MongoDB não inicializado")
+	}
+	opts := options.Find().SetSort(bson.D{{Key: "updated_at", Value: -1}, {Key: "_id", Value: -1}})
+	cursor, err := r.db.Collection(SneakersCollection).Find(ctx, bson.M{"status": models.StatusHumanVerification}, opts)
+	if err != nil {
+		return nil, fmt.Errorf("erro ao listar fila de verificação humana: %w", err)
+	}
+	defer cursor.Close(ctx)
+	var items []models.Tenis
+	if err := cursor.All(ctx, &items); err != nil {
+		return nil, fmt.Errorf("erro ao decodificar fila de verificação humana: %w", err)
+	}
+	if items == nil {
+		items = []models.Tenis{}
+	}
+	return items, nil
+}
+
+// ApproveHumanVerification aplica edições manuais opcionais, limpa conflict_reason e avança o item para data fully collected (pronto para vetorização).
+func (r *MongoShoeRepository) ApproveHumanVerification(ctx context.Context, sneakerID bson.ObjectID, patch HumanVerificationPatch) (*models.Tenis, error) {
+	if r == nil || r.db == nil {
+		return nil, fmt.Errorf("repositório MongoDB não inicializado")
+	}
+	if sneakerID.IsZero() {
+		return nil, fmt.Errorf("sneaker_id inválido")
+	}
+
+	now := time.Now().UTC()
+	setFields := bson.M{
+		"status":          models.StatusDataFullyCollected,
+		"conflict_reason": "",
+		"updated_at":      now,
+	}
+	if patch.Name != nil && strings.TrimSpace(*patch.Name) != "" {
+		setFields["name"] = strings.TrimSpace(*patch.Name)
+	}
+	if patch.Brand != nil {
+		setFields["brand"] = strings.TrimSpace(*patch.Brand)
+	}
+	if patch.Price != nil {
+		setFields["price"] = strings.TrimSpace(*patch.Price)
+	}
+	if patch.Category != nil {
+		setFields["category"] = strings.TrimSpace(*patch.Category)
+	}
+	if patch.EditorialDescription != nil {
+		setFields["editorial_description"] = strings.TrimSpace(*patch.EditorialDescription)
+	}
+	if patch.IdealFor != nil {
+		setFields["ideal_for"] = strings.TrimSpace(*patch.IdealFor)
+	}
+	if patch.Modalities != nil {
+		setFields["modalities"] = models.NormalizeModalities(patch.Modalities)
+	}
+	if patch.Athletes != nil {
+		setFields["athletes"] = patch.Athletes
+	}
+	if patch.TechnicalSpecs != nil {
+		setFields["technical_specs"] = patch.TechnicalSpecs
+	}
+	if patch.Dimensions != nil {
+		setFields["dimensions"] = patch.Dimensions
+	}
+
+	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
+	var updated models.Tenis
+	err := r.db.Collection(SneakersCollection).FindOneAndUpdate(
+		ctx,
+		bson.M{"_id": sneakerID, "status": models.StatusHumanVerification},
+		bson.M{"$set": setFields},
+		opts,
+	).Decode(&updated)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, ErrShoeNotFound
+		}
+		return nil, fmt.Errorf("erro ao aprovar verificação humana do tênis %s: %w", sneakerID.Hex(), err)
+	}
+	return &updated, nil
+}
+
+// RejectHumanVerification descarta especificações extraídas e re-enfileira o item para nova coleta.
+func (r *MongoShoeRepository) RejectHumanVerification(ctx context.Context, sneakerID bson.ObjectID, reason string) (*models.Tenis, error) {
+	if r == nil || r.db == nil {
+		return nil, fmt.Errorf("repositório MongoDB não inicializado")
+	}
+	if sneakerID.IsZero() {
+		return nil, fmt.Errorf("sneaker_id inválido")
+	}
+
+	now := time.Now().UTC()
+	opts := options.FindOneAndUpdate().SetReturnDocument(options.After)
+	var updated models.Tenis
+	err := r.db.Collection(SneakersCollection).FindOneAndUpdate(
+		ctx,
+		bson.M{"_id": sneakerID, "status": models.StatusHumanVerification},
+		bson.M{
+			"$set": bson.M{
+				"status":                models.StatusGeneratedQueries,
+				"last_collection_error": strings.TrimSpace(reason),
+				"conflict_reason":       "",
+				"updated_at":            now,
+			},
+			"$unset": bson.M{
+				"dimensions":            "",
+				"technical_specs":       "",
+				"source_snippets":       "",
+				"editorial_description": "",
+				"ideal_for":             "",
+				"modalities":            "",
+				"athletes":              "",
+				"ratings":               "",
+				"collection_started_at": "",
+				"validation_started_at": "",
+			},
+		},
+		opts,
+	).Decode(&updated)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, ErrShoeNotFound
+		}
+		return nil, fmt.Errorf("erro ao reprovar verificação humana do tênis %s: %w", sneakerID.Hex(), err)
+	}
+	return &updated, nil
 }
 
 // SaveBasic é mantido para compatibilidade retroativa com fluxos legados.

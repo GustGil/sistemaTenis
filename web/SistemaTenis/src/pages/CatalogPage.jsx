@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { listSneakers } from '../api/client'
+import { getSneakerModalities, listSneakers } from '../api/client'
 import { SneakerCard } from '../components/SneakerCard'
 import { useI18n } from '../i18n/useI18n.js'
 import { computeAverageRating, getRatingMetrics, RATING_METRICS } from '../utils/format'
 
+const MODALITY_ICONS = {
+  road_running: '🏃',
+  trail_running: '⛰️',
+  basketball: '🏀',
+  training_gym: '🏋️',
+  tennis_court: '🎾',
+  volleyball: '🏐',
+  casual_daily: '👟',
+}
+
 const INITIAL_FILTERS = {
+  modality: '',
+  search: '',
   category: '',
   brand: '',
   minPriceBrl: '',
@@ -29,6 +41,8 @@ function parseFiltersFromSearch(search) {
   const maxCents = params.get('max_price_cents')
 
   return {
+    modality: params.get('modality') || '',
+    search: params.get('search') || '',
     category: params.get('category') || '',
     brand: params.get('brand') || '',
     minPriceBrl: minCents ? String(Math.round(Number(minCents) / 100)) : '',
@@ -44,6 +58,8 @@ function parseFiltersFromSearch(search) {
 
 function buildSearchParams(activeFilters) {
   const params = new URLSearchParams()
+  if (activeFilters.modality.trim()) params.set('modality', activeFilters.modality.trim())
+  if (activeFilters.search.trim()) params.set('search', activeFilters.search.trim())
   if (activeFilters.category.trim()) params.set('category', activeFilters.category.trim())
   if (activeFilters.brand.trim()) params.set('brand', activeFilters.brand.trim())
   if (activeFilters.minPriceBrl !== '') {
@@ -74,7 +90,8 @@ export function CatalogPage({
   onNavigate,
 }) {
   const [filters, setFilters] = useState(() => parseFiltersFromSearch(searchQuery))
-  const [nameQuery, setNameQuery] = useState('')
+  const [nameQuery, setNameQuery] = useState(() => parseFiltersFromSearch(searchQuery).search)
+  const [modalities, setModalities] = useState([])
   const [sortBy, setSortBy] = useState('default')
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
@@ -85,8 +102,22 @@ export function CatalogPage({
   const requestSeqRef = useRef(0)
 
   useEffect(() => {
-    setFilters(parseFiltersFromSearch(searchQuery))
+    const parsed = parseFiltersFromSearch(searchQuery)
+    setFilters(parsed)
+    setNameQuery(parsed.search)
   }, [searchQuery])
+
+  useEffect(() => {
+    let active = true
+    getSneakerModalities()
+      .then((list) => {
+        if (active && Array.isArray(list)) setModalities(list)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
 
   const priceRangeInvalid =
     filters.minPriceBrl !== '' &&
@@ -99,6 +130,8 @@ export function CatalogPage({
     setError('')
     try {
       const apiParams = {
+        modality: activeFilters.modality.trim() || undefined,
+        search: activeFilters.search.trim() || undefined,
         category: activeFilters.category.trim() || undefined,
         brand: activeFilters.brand.trim() || undefined,
         min_price_cents:
@@ -239,7 +272,11 @@ export function CatalogPage({
             <input
               type="search"
               value={nameQuery}
-              onChange={(e) => setNameQuery(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value
+                setNameQuery(v)
+                updateFilter({ search: v })
+              }}
               placeholder={t('catalog.searchPlaceholder')}
               aria-label={t('catalog.searchPlaceholder')}
               className="w-48 border border-[#0C0C0D]/15 bg-[#F4F4F0] px-3.5 py-2 text-xs text-[#0C0C0D] placeholder:text-[#636369] focus:border-[#0C0C0D] focus:bg-[#FFFFFF] focus:outline-none sm:w-56"
@@ -315,6 +352,76 @@ export function CatalogPage({
             )
           })}
         </div>
+
+        {/* Barra Busca por Modalidade + Ações Rápidas */}
+        {modalities.length > 0 && (
+          <div className="mt-5 border-t border-[#0C0C0D]/10 pt-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.2em] text-[#636369]">
+                {lang === 'en' ? 'BROWSE BY MODALITY' : 'BUSCA POR MODALIDADE'}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {compareIds.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(`/compare?ids=${compareIds.join(',')}`)}
+                    className="pressable bg-[#0C0C0D] px-3 py-1.5 font-mono-tech text-[11px] font-bold uppercase text-[#C8FF00]"
+                  >
+                    {lang === 'en'
+                      ? `Compare (${compareIds.length})`
+                      : `Comparar (${compareIds.length})`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/chat')}
+                  className="pressable border border-[#0C0C0D]/20 bg-[#F4F4F0] px-3 py-1.5 font-mono-tech text-[11px] font-bold uppercase text-[#0C0C0D] hover:border-[#0C0C0D]"
+                >
+                  {lang === 'en' ? 'Ask AI Recommender ↗' : 'Perguntar ao Recomendador IA ↗'}
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => updateFilter({ modality: '' })}
+                className={`pressable inline-flex items-center gap-2 border px-3.5 py-2 text-xs font-semibold transition ${
+                  !filters.modality
+                    ? 'border-[#0C0C0D] bg-[#0C0C0D] text-[#C8FF00]'
+                    : 'border-[#0C0C0D]/15 bg-[#F4F4F0] text-[#0C0C0D] hover:border-[#0C0C0D]'
+                }`}
+              >
+                <span>✦</span>
+                <span>{lang === 'en' ? 'All' : 'Todas'}</span>
+              </button>
+              {modalities.map((m) => {
+                const active = filters.modality === m.slug
+                return (
+                  <button
+                    key={m.slug}
+                    type="button"
+                    onClick={() => updateFilter({ modality: active ? '' : m.slug })}
+                    className={`pressable inline-flex items-center gap-2 border px-3.5 py-2 text-xs font-semibold transition ${
+                      active
+                        ? 'border-[#0C0C0D] bg-[#0C0C0D] text-[#C8FF00]'
+                        : 'border-[#0C0C0D]/15 bg-[#FFFFFF] text-[#0C0C0D] hover:border-[#0C0C0D]'
+                    }`}
+                  >
+                    <span>{MODALITY_ICONS[m.slug] || '👟'}</span>
+                    <span>{m.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 font-mono-tech text-[10px] ${
+                        active ? 'bg-[#C8FF00]/20 text-[#C8FF00]' : 'bg-[#F4F4F0] text-[#636369]'
+                      }`}
+                    >
+                      {m.count}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Corpo Full-Bleed: Coluna de filtros + Mural em grade de 1px */}

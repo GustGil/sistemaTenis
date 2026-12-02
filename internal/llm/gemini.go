@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	DefaultGeminiModel    = "gemini-3.1-pro-preview"
-	DefaultEmbeddingModel = "gemini-embedding-001"
-	DefaultMaxRPM         = 14
+	DefaultGeminiModel         = "gemini-3.1-pro-preview"
+	DefaultFallbackGeminiModel = "gemini-2.5-flash"
+	DefaultEmbeddingModel      = "gemini-embedding-001"
+	DefaultMaxRPM              = 14
 )
 
 // GeminiProvider implementa LLMProvider usando o SDK oficial do Google Gemini
@@ -335,14 +336,7 @@ func (g *GeminiProvider) ExtractAndEvaluateSpecs(ctx context.Context, sneaker mo
 		return nil, fmt.Errorf("nenhuma fonte com texto válido para extração unificada")
 	}
 
-	sysPrompt := `Você é um engenheiro especialista e auditor técnico de calçados esportivos.
-Em UMA ÚNICA análise das fontes fornecidas:
-1. Extraia os atributos técnicos estruturados do tênis (dimensions em milímetros; technical_specs com cushioning_technology, outsole_pattern e materials_by_part para upper, midsole, outsole, lining). Use 0 ou string vazia APENAS para campos não mencionados nas fontes. Nunca invente dados.
-2. Extraia até 8 evidências textuais curtas em source_snippets (field, source_url, snippet com no máximo 240 caracteres copiados ou resumidos fielmente da fonte correspondente).
-3. Avalie a extração em evaluation (approved, reason, missing_fields):
-   - APROVE (approved=true) se as fontes comprovarem pelo menos: cushioning_technology, ao menos 2 materiais principais (entre upper, midsole ou outsole) e no mínimo 1 evidência factual em source_snippets fiel ao texto, sem contradições.
-   - Campos complementares (dimensions em mm como length_mm/width_mm/height_mm/foam_height_mm, outsole_pattern e lining) devem ser preenchidos quando constarem nas fontes, mas sua omissão pelo fabricante NÃO deve causar reprovação.
-   - REPROVE (approved=false) apenas se faltar cushioning_technology, se houver menos de 2 materiais principais comprovados ou se os textos não pertencerem ao modelo pesquisado.`
+	sysPrompt := promptGenerator.BuildExtractionPrompt()
 
 	userPrompt := fmt.Sprintf("Tênis: %s (Categoria: %s, Marca: %s)\n\nFontes Web Coletadas:\n%s",
 		sneaker.Name, sneaker.Category, sneaker.Brand, strings.Join(formattedSources, "\n\n---\n\n"))
@@ -392,6 +386,25 @@ Em UMA ÚNICA análise das fontes fornecidas:
 						Required: []string{"field", "source_url", "snippet"},
 					},
 				},
+				"editorial_description": {Type: genai.TypeString},
+				"ideal_for":             {Type: genai.TypeString},
+				"modalities": {
+					Type:  genai.TypeArray,
+					Items: &genai.Schema{Type: genai.TypeString},
+				},
+				"athletes": {
+					Type: genai.TypeArray,
+					Items: &genai.Schema{
+						Type: genai.TypeObject,
+						Properties: map[string]*genai.Schema{
+							"name":      {Type: genai.TypeString},
+							"sport":     {Type: genai.TypeString},
+							"note":      {Type: genai.TypeString},
+							"photo_url": {Type: genai.TypeString},
+						},
+						Required: []string{"name"},
+					},
+				},
 				"evaluation": {
 					Type: genai.TypeObject,
 					Properties: map[string]*genai.Schema{
@@ -437,6 +450,7 @@ func ParseExtractionEvaluationResponse(rawJSON string) (*models.ExtractionEvalua
 	}
 
 	result.SourceSnippets = models.NormalizeSourceSnippets(result.SourceSnippets)
+	result.Modalities = models.NormalizeModalities(result.Modalities)
 
 	if result.Evaluation.Approved {
 		var missing []string
@@ -900,7 +914,7 @@ func (g *GeminiProvider) waitRateLimit(ctx context.Context) error {
 func (g *GeminiProvider) generateContentWithRetry(ctx context.Context, userPrompt string, config *genai.GenerateContentConfig) (*genai.GenerateContentResponse, error) {
 	const (
 		maxRateLimitRetries = 2
-		perCallTimeout      = 45 * time.Second
+		perCallTimeout      = 35 * time.Second
 	)
 	var lastErr error
 	for attempt := 0; attempt <= maxRateLimitRetries; attempt++ {
@@ -916,15 +930,27 @@ func (g *GeminiProvider) generateContentWithRetry(ctx context.Context, userPromp
 		lastErr = err
 		retryRate := isRateLimitError(err) && !isDailyQuotaError(err)
 		retryUnavailable := isTransientServiceError(err)
+		modelMissing := isModelNotFoundError(err)
+
+		// Se o modelo não existir (404) ou continuar em 503 após 1 tentativa rápida, aciona cascata de fallback.
+		if modelMissing || (retryUnavailable && attempt >= 1) {
+			if fbResp, fbErr := g.tryFallbackChain(ctx, userPrompt, config, perCallTimeout); fbErr == nil && fbResp != nil {
+				return fbResp, nil
+			} else if fbErr != nil {
+				lastErr = fbErr
+			}
+			return nil, lastErr
+		}
+
 		if (!retryRate && !retryUnavailable) || attempt == maxRateLimitRetries {
 			return nil, err
 		}
 
-		wait := 2 * time.Duration(attempt+1) * time.Second
+		wait := 1500 * time.Millisecond
 		if retryRate {
 			wait = parseRetryDelay(err.Error())
 		}
-		log.Printf("[GEMINI] erro transitório (%v), aguardando %s antes da tentativa %d/%d", err, wait.Round(time.Second), attempt+1, maxRateLimitRetries)
+		log.Printf("[GEMINI] erro transitório em %s (%v), aguardando %s antes da tentativa %d/%d", g.model, err, wait.Round(100*time.Millisecond), attempt+1, maxRateLimitRetries)
 		select {
 		case <-time.After(wait):
 		case <-ctx.Done():
@@ -932,6 +958,71 @@ func (g *GeminiProvider) generateContentWithRetry(ctx context.Context, userPromp
 		}
 	}
 	return nil, lastErr
+}
+
+var defaultFallbackChain = []string{
+	"gemini-2.5-flash",
+	"gemini-2.5-flash-lite",
+	"gemini-2.0-flash",
+	"gemini-2.0-flash-lite",
+}
+
+func (g *GeminiProvider) tryFallbackChain(ctx context.Context, userPrompt string, config *genai.GenerateContentConfig, timeout time.Duration) (*genai.GenerateContentResponse, error) {
+	rawEnv := strings.TrimSpace(os.Getenv("GEMINI_FALLBACK_MODEL"))
+	if strings.EqualFold(rawEnv, "none") {
+		return nil, fmt.Errorf("fallback desabilitado via GEMINI_FALLBACK_MODEL=none")
+	}
+
+	candidates := make([]string, 0, len(defaultFallbackChain)+2)
+	if rawEnv != "" {
+		for _, part := range strings.Split(rawEnv, ",") {
+			if m := strings.TrimSpace(part); m != "" {
+				candidates = append(candidates, m)
+			}
+		}
+	}
+	candidates = append(candidates, defaultFallbackChain...)
+
+	seen := map[string]struct{}{
+		strings.ToLower(strings.TrimSpace(g.model)): {},
+	}
+	var lastErr error
+	for _, candidate := range candidates {
+		key := strings.ToLower(candidate)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+
+		log.Printf("[GEMINI] acionando fallback automático para %s (origem: %s)", candidate, g.model)
+		if err := g.waitRateLimit(ctx); err != nil {
+			return nil, err
+		}
+		callCtx, cancel := context.WithTimeout(ctx, timeout)
+		resp, err := g.client.Models.GenerateContent(callCtx, candidate, genai.Text(userPrompt), config)
+		cancel()
+		if err == nil && resp != nil {
+			log.Printf("[GEMINI] resposta obtida com sucesso via fallback %s", candidate)
+			return resp, nil
+		}
+		lastErr = err
+		log.Printf("[GEMINI] fallback %s também falhou: %v", candidate, err)
+		if !isTransientServiceError(err) && !isRateLimitError(err) && !isModelNotFoundError(err) {
+			return nil, err
+		}
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, fmt.Errorf("nenhum modelo de fallback disponível")
+}
+
+func isModelNotFoundError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "404") || strings.Contains(msg, "not_found") || strings.Contains(msg, "is not found")
 }
 
 type discoveryResponsePayload struct {
@@ -1074,4 +1165,90 @@ func isTransientServiceError(err error) bool {
 		strings.Contains(msg, "unavailable") ||
 		strings.Contains(msg, "high demand") ||
 		strings.Contains(msg, "overloaded")
+}
+
+// RewriteAndExtractQuery reescreve a query usando histórico recente, extrai filtros de metadados
+// e decide se uma rodada curta de qualificação é necessária (apenas quando canQualify=true).
+func (g *GeminiProvider) RewriteAndExtractQuery(ctx context.Context, message string, history []string, canQualify bool) (*QueryRewriteResult, error) {
+	if g == nil || g.client == nil {
+		return nil, fmt.Errorf("GeminiProvider não inicializado")
+	}
+
+	sysPrompt := "Você é o analisador de intenção do consultor TRAINKI® de tênis esportivos. " +
+		"Reescreva a consulta do usuário em uma query técnica clara para busca vetorial considerando o histórico recente, " +
+		"extraia filtros explícitos quando presentes (modalidade, marca, teto de preço em centavos BRL, drop máximo mm, peso máximo g) " +
+		"e só marque needs_qualification=true se canQualify for true E o pedido for muito vago/amplo sem modalidade, objetivo ou restrição clara."
+
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("canQualify: %v\n", canQualify))
+	if len(history) > 0 {
+		sb.WriteString("Histórico recente do usuário:\n- ")
+		sb.WriteString(strings.Join(history, "\n- "))
+		sb.WriteString("\n\n")
+	}
+	sb.WriteString("Mensagem atual: ")
+	sb.WriteString(strings.TrimSpace(message))
+
+	config := &genai.GenerateContentConfig{
+		SystemInstruction: &genai.Content{
+			Parts: []*genai.Part{{Text: sysPrompt}},
+		},
+		ResponseMIMEType: "application/json",
+		ResponseSchema: &genai.Schema{
+			Type: genai.TypeObject,
+			Properties: map[string]*genai.Schema{
+				"rewritten_query":     {Type: genai.TypeString},
+				"needs_qualification": {Type: genai.TypeBoolean},
+				"qualification_questions": {
+					Type:  genai.TypeArray,
+					Items: &genai.Schema{Type: genai.TypeString},
+				},
+				"modality":        {Type: genai.TypeString},
+				"brand":           {Type: genai.TypeString},
+				"max_price_cents": {Type: genai.TypeInteger},
+				"max_drop_mm":     {Type: genai.TypeNumber},
+				"max_weight_g":    {Type: genai.TypeNumber},
+			},
+			Required: []string{"rewritten_query", "needs_qualification"},
+		},
+	}
+
+	resp, err := g.generateContentWithRetry(ctx, sb.String(), config)
+	if err != nil {
+		return nil, fmt.Errorf("erro na reescrita de query via Gemini: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("resposta nula recebida do Gemini")
+	}
+
+	var parsed QueryRewriteResult
+	if err := json.Unmarshal([]byte(strings.TrimSpace(resp.Text())), &parsed); err != nil {
+		return nil, fmt.Errorf("JSON inválido retornado pelo Gemini em RewriteAndExtractQuery: %w", err)
+	}
+
+	if !canQualify {
+		parsed.NeedsQualification = false
+		parsed.QualificationQuestions = nil
+	} else if len(parsed.QualificationQuestions) > 3 {
+		parsed.QualificationQuestions = parsed.QualificationQuestions[:3]
+	}
+
+	if strings.TrimSpace(parsed.RewrittenQuery) == "" {
+		parsed.RewrittenQuery = strings.TrimSpace(message)
+	}
+	if mod := models.NormalizeModality(parsed.Modality); mod != "" {
+		parsed.Modality = mod
+	} else {
+		parsed.Modality = ""
+	}
+	parsed.Brand = strings.TrimSpace(parsed.Brand)
+
+	if resp.UsageMetadata != nil {
+		parsed.Tokens = models.TurnTokens{
+			InputTokens:  int(resp.UsageMetadata.PromptTokenCount),
+			OutputTokens: int(resp.UsageMetadata.CandidatesTokenCount),
+			TotalTokens:  int(resp.UsageMetadata.TotalTokenCount),
+		}
+	}
+	return &parsed, nil
 }

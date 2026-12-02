@@ -180,6 +180,27 @@ func (r *fakeValidatorShoeRepo) FindByIDs(context.Context, []bson.ObjectID) ([]m
 func (r *fakeValidatorShoeRepo) ListFiltered(context.Context, product.SneakerFilter) ([]models.Tenis, int64, error) {
 	return nil, 0, nil
 }
+func (r *fakeValidatorShoeRepo) ListModalitiesWithCount(context.Context) ([]product.ModalityCount, error) {
+	return nil, nil
+}
+func (r *fakeValidatorShoeRepo) HoldForHumanVerification(_ context.Context, sneakerID bson.ObjectID, reason string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s, ok := r.shoes[sneakerID]; ok {
+		s.Status = models.StatusHumanVerification
+		s.ConflictReason = reason
+	}
+	return nil
+}
+func (r *fakeValidatorShoeRepo) ListHumanVerification(context.Context) ([]models.Tenis, error) {
+	return nil, nil
+}
+func (r *fakeValidatorShoeRepo) ApproveHumanVerification(context.Context, bson.ObjectID, product.HumanVerificationPatch) (*models.Tenis, error) {
+	return nil, nil
+}
+func (r *fakeValidatorShoeRepo) RejectHumanVerification(context.Context, bson.ObjectID, string) (*models.Tenis, error) {
+	return nil, nil
+}
 func (r *fakeValidatorShoeRepo) ListKnownURLs(context.Context) (map[string]struct{}, error) {
 	return nil, nil
 }
@@ -600,5 +621,39 @@ func TestService_Run_ConcurrentUniqueClaimAndIdempotency(t *testing.T) {
 	}
 	if secondRun.Claimed != 0 || secondRun.Succeeded != 0 || secondRun.Failed != 0 {
 		t.Fatalf("expected 0 reprocessings on idempotent rerun, got %+v", secondRun)
+	}
+}
+
+func TestService_ProcessSneaker_RetainsInHumanVerificationOnConflict(t *testing.T) {
+	sneaker := validExtractedSneaker("Nike Alphafly 3")
+	repo := newFakeValidatorShoeRepo(sneaker)
+	llmMock := &fakeValidatorLLM{
+		cohesionFn: func(context.Context, models.Tenis) (*models.CohesionOutcome, error) {
+			return &models.CohesionOutcome{
+				Approved:        false,
+				Reason:          "Conflito entre fontes sobre tecnologia ZoomX e drop",
+				Inconsistencies: []string{"conflito de altura de entressola entre review A e site oficial"},
+			}, nil
+		},
+	}
+	emitter := &recordingEmitter{}
+
+	svc, _ := NewService(repo, llmMock, emitter, Config{MaxRetries: 3})
+	claimed, _ := repo.ClaimNextForValidation(context.Background(), time.Minute)
+
+	if err := svc.ProcessSneaker(context.Background(), *claimed); err != nil {
+		t.Fatalf("expected controlled retention in HUMAN_VERIFICATION, got %v", err)
+	}
+
+	if llmMock.ratingsCalls.Load() != 0 || repo.saveRatingsN.Load() != 0 {
+		t.Fatalf("expected no rating generation or persistence on conflict")
+	}
+
+	stored, _ := repo.GetByID(context.Background(), sneaker.ID)
+	if stored.Status != models.StatusHumanVerification {
+		t.Fatalf("expected status %q, got %q", models.StatusHumanVerification, stored.Status)
+	}
+	if stored.ConflictReason == "" {
+		t.Fatal("expected non-empty conflict_reason when retained in HUMAN_VERIFICATION")
 	}
 }

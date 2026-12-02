@@ -43,6 +43,24 @@ type RecommendationLLM interface {
 	RecommendSneakers(ctx context.Context, query string, candidates []models.Tenis, glossary []models.TechnologyGlossaryEntry) (*models.RecommendationSynthesis, error)
 }
 
+// QueryRewriteResult representa o resultado estruturado da reescrita de query e detecção de necessidade de qualificação.
+type QueryRewriteResult struct {
+	RewrittenQuery         string   `json:"rewritten_query"`
+	NeedsQualification     bool     `json:"needs_qualification"`
+	QualificationQuestions []string `json:"qualification_questions,omitempty"`
+	Modality               string   `json:"modality,omitempty"`
+	Brand                  string   `json:"brand,omitempty"`
+	MaxPriceCents          *int64   `json:"max_price_cents,omitempty"`
+	MaxDropMM              *float64 `json:"max_drop_mm,omitempty"`
+	MaxWeightG             *float64 `json:"max_weight_g,omitempty"`
+	Tokens                 models.TurnTokens `json:"tokens,omitempty"`
+}
+
+// QueryRewriterLLM define o contrato opcional para reescrita de query multi-turno e qualificação inicial.
+type QueryRewriterLLM interface {
+	RewriteAndExtractQuery(ctx context.Context, message string, history []string, canQualify bool) (*QueryRewriteResult, error)
+}
+
 // DiscoveredSneakerCandidate representa um novo modelo de tênis sugerido na etapa de descoberta.
 type DiscoveredSneakerCandidate struct {
 	Name     string `json:"name"`

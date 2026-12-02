@@ -269,7 +269,23 @@ func (s *Service) ProcessSneaker(ctx context.Context, sneaker models.Tenis) erro
 		return s.triggerRollback(ctx, sneaker.ID, queryIDs, fmt.Sprintf("falha na extração e autoavaliação unificada: %v", err), uniqueURLs...)
 	}
 	if !unifiedRes.Evaluation.Approved {
-		return s.triggerRollback(ctx, sneaker.ID, queryIDs, fmt.Sprintf("reprovado pelo avaliador: %s", unifiedRes.Evaluation.Reason), uniqueURLs...)
+		reason := strings.TrimSpace(unifiedRes.Evaluation.Reason)
+		lowerReason := strings.ToLower(reason)
+		isConflict := strings.Contains(lowerReason, "conflit") || strings.Contains(lowerReason, "contradit")
+		if isConflict {
+			if holdErr := s.shoeRepo.HoldForHumanVerification(ctx, sneaker.ID, fmt.Sprintf("conflito entre fontes na coleta: %s", reason)); holdErr != nil {
+				return holdErr
+			}
+			_ = s.queryRepo.MarkQueriesExecuted(ctx, sneaker.ID, queryIDs)
+			s.emitter.Emit(queryGenerator.PipelineEvent{
+				Stage:     StageAgenticCollector,
+				SneakerID: sneaker.ID.Hex(),
+				Status:    models.StatusHumanVerification,
+				Message:   reason,
+			})
+			return nil
+		}
+		return s.triggerRollback(ctx, sneaker.ID, queryIDs, fmt.Sprintf("reprovado pelo avaliador: %s", reason), uniqueURLs...)
 	}
 
 	imageToSave := ""
@@ -278,10 +294,14 @@ func (s *Service) ProcessSneaker(ctx context.Context, sneaker models.Tenis) erro
 	}
 
 	specs := &models.ExtractedSpecs{
-		Dimensions:     unifiedRes.Dimensions,
-		TechnicalSpecs: unifiedRes.TechnicalSpecs,
-		SourceSnippets: unifiedRes.SourceSnippets,
-		ImageURL:       imageToSave,
+		Dimensions:           unifiedRes.Dimensions,
+		TechnicalSpecs:       unifiedRes.TechnicalSpecs,
+		SourceSnippets:       unifiedRes.SourceSnippets,
+		ImageURL:             imageToSave,
+		EditorialDescription: unifiedRes.EditorialDescription,
+		IdealFor:             unifiedRes.IdealFor,
+		Modalities:           models.NormalizeModalities(unifiedRes.Modalities),
+		Athletes:             unifiedRes.Athletes,
 	}
 
 	if err := s.shoeRepo.SaveExtractedSpecs(ctx, sneaker.ID, specs); err != nil {

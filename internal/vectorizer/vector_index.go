@@ -49,6 +49,7 @@ func DefaultVectorIndexDefinitions() []VectorIndexDefinition {
 				},
 				{Type: "filter", Path: "status"},
 				{Type: "filter", Path: "category"},
+				{Type: "filter", Path: "modalities"},
 				{Type: "filter", Path: "brand"},
 				{Type: "filter", Path: "price_cents"},
 			},

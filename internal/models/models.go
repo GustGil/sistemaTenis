@@ -18,6 +18,7 @@ const (
 	StatusValidating          = "validating"
 	StatusDataFullyCollected  = "data fully collected"
 	StatusValidationFailed    = "validation_failed"
+	StatusHumanVerification   = "HUMAN_VERIFICATION"
 	StatusVectorizing         = "vectorizing"
 	StatusVectorized          = "vectorized"
 	StatusVectorizationFailed = "vectorization_failed"
@@ -41,11 +42,13 @@ const (
 
 // Ratings armazena pontuações normalizadas exclusivamente como inteiros (0-100).
 type Ratings struct {
-	Cushioning int `bson:"cushioning" json:"cushioning"`
-	Grip       int `bson:"grip" json:"grip"`
-	Comfort    int `bson:"comfort" json:"comfort"`
-	Weight     int `bson:"weight" json:"weight"`
-	Durability int `bson:"durability" json:"durability"`
+	Cushioning   int `bson:"cushioning" json:"cushioning"`
+	Grip         int `bson:"grip" json:"grip"`
+	Comfort      int `bson:"comfort" json:"comfort"`
+	Weight       int `bson:"weight" json:"weight"`
+	Durability   int `bson:"durability" json:"durability"`
+	Stability    int `bson:"stability,omitempty" json:"stability,omitempty"`
+	EnergyReturn int `bson:"energy_return,omitempty" json:"energy_return,omitempty"`
 }
 
 // Validate garante que todos os ratings estejam no intervalo [0, 100].
@@ -59,6 +62,8 @@ func (r Ratings) Validate() error {
 		{"comfort", r.Comfort},
 		{"weight", r.Weight},
 		{"durability", r.Durability},
+		{"stability", r.Stability},
+		{"energy_return", r.EnergyReturn},
 	}
 	for _, c := range checks {
 		if c.val < 0 || c.val > 100 {
@@ -123,12 +128,23 @@ func NormalizeSourceSnippets(snippets []SourceEvidence) []SourceEvidence {
 	return out
 }
 
+// AthleteRef representa um atleta de alto nível associado ao modelo de tênis.
+type AthleteRef struct {
+	AthleteName     string `bson:"athlete_name" json:"athlete_name"`
+	SportOrCategory string `bson:"sport_or_category" json:"sport_or_category"`
+	PhotoURL        string `bson:"photo_url,omitempty" json:"photo_url,omitempty"`
+}
+
 // ExtractedSpecs representa o resultado estruturado da extração técnica pelo LLM.
 type ExtractedSpecs struct {
-	Dimensions     Dimensions       `json:"dimensions"`
-	TechnicalSpecs TechnicalSpecs   `json:"technical_specs"`
-	SourceSnippets []SourceEvidence `json:"source_snippets,omitempty"`
-	ImageURL       string           `json:"image_url,omitempty"`
+	Dimensions           Dimensions       `json:"dimensions"`
+	TechnicalSpecs       TechnicalSpecs   `json:"technical_specs"`
+	SourceSnippets       []SourceEvidence `json:"source_snippets,omitempty"`
+	ImageURL             string           `json:"image_url,omitempty"`
+	EditorialDescription string           `json:"editorial_description,omitempty"`
+	IdealFor             string           `json:"ideal_for,omitempty"`
+	Modalities           []string         `json:"modalities,omitempty"`
+	Athletes             []AthleteRef     `json:"athletes,omitempty"`
 }
 
 // EvaluationOutcome representa a decisão estruturada do avaliador agêntico.
@@ -140,10 +156,14 @@ type EvaluationOutcome struct {
 
 // ExtractionEvaluationResult unifica especificações extraídas, evidências curtas e autoavaliação agêntica em 1 única chamada LLM.
 type ExtractionEvaluationResult struct {
-	Dimensions     Dimensions        `json:"dimensions"`
-	TechnicalSpecs TechnicalSpecs    `json:"technical_specs"`
-	SourceSnippets []SourceEvidence  `json:"source_snippets,omitempty"`
-	Evaluation     EvaluationOutcome `json:"evaluation"`
+	Dimensions           Dimensions        `json:"dimensions"`
+	TechnicalSpecs       TechnicalSpecs    `json:"technical_specs"`
+	SourceSnippets       []SourceEvidence  `json:"source_snippets,omitempty"`
+	EditorialDescription string            `json:"editorial_description,omitempty"`
+	IdealFor             string            `json:"ideal_for,omitempty"`
+	Modalities           []string          `json:"modalities,omitempty"`
+	Athletes             []AthleteRef      `json:"athletes,omitempty"`
+	Evaluation           EvaluationOutcome `json:"evaluation"`
 }
 
 // CohesionOutcome representa o resultado estruturado da checagem de coesão semântica na Etapa 4.
@@ -160,6 +180,11 @@ type Tenis struct {
 	Price               string          `bson:"price" json:"price"`
 	PriceCents          int64           `bson:"price_cents,omitempty" json:"price_cents,omitempty"`
 	Category               string           `bson:"category" json:"category"`
+	Modalities             []string         `bson:"modalities,omitempty" json:"modalities,omitempty"`
+	EditorialDescription   string           `bson:"editorial_description,omitempty" json:"editorial_description,omitempty"`
+	IdealFor               string           `bson:"ideal_for,omitempty" json:"ideal_for,omitempty"`
+	Athletes               []AthleteRef     `bson:"athletes,omitempty" json:"athletes,omitempty"`
+	ConflictReason         string           `bson:"conflict_reason,omitempty" json:"conflict_reason,omitempty"`
 	Url                    string           `bson:"url" json:"url"`
 	ImageURL               string           `bson:"image_url,omitempty" json:"image_url,omitempty"`
 	Status                 string           `bson:"status" json:"status"`

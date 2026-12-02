@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
-import { askChatRecommendations } from '../api/client'
+import { askChatRecommendations, submitChatFeedback } from '../api/client'
 import { useI18n } from '../i18n/useI18n.js'
 import { formatPrice, getRatingMetrics, hasComparableMetrics } from '../utils/format'
 
@@ -72,6 +72,10 @@ export function ChatPage({
   const [stepIdx, setStepIdx] = useState(0)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
+  const [sessionId, setSessionId] = useState('')
+  const [lastPrompt, setLastPrompt] = useState('')
+  const [feedbackByTurn, setFeedbackByTurn] = useState({})
+  const [submittingFeedback, setSubmittingFeedback] = useState(false)
 
   useEffect(() => {
     if (!loading) return undefined
@@ -81,16 +85,19 @@ export function ChatPage({
     return () => clearInterval(timer)
   }, [loading, STEPS.length])
 
-  const handleSubmit = async (e) => {
-    e.preventDefault()
-    if (loading || !message.trim()) return
+  const executeRecommendation = async (msgText, { skipQualification = false } = {}) => {
+    const trimmed = String(msgText || '').trim()
+    if (loading || !trimmed) return
 
     setStepIdx(0)
     setLoading(true)
     setError('')
+    setLastPrompt(trimmed)
     try {
       const payload = {
-        message: message.trim(),
+        session_id: sessionId || undefined,
+        message: trimmed,
+        skip_qualification: skipQualification || undefined,
         category: category.trim() || undefined,
         brand: brand.trim() || undefined,
         max_price_cents:
@@ -105,15 +112,41 @@ export function ChatPage({
           : `rag-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
       const res = await askChatRecommendations(payload, { idempotencyKey })
       setResult(res)
+      if (res?.session_id) {
+        setSessionId(res.session_id)
+      }
     } catch (err) {
       if (err?.status === 401) {
         onSessionExpired?.()
-        setError('Sessão expirada. Entre novamente para consultar o especialista.')
+        setError(
+          lang === 'en'
+            ? 'Session expired. Sign in again to consult the advisor.'
+            : 'Sessão expirada. Entre novamente para consultar o especialista.',
+        )
         return
       }
-      setError(err.message || 'Erro ao consultar especialista IA')
+      setError(err.message || t('chat.errorMsg'))
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    await executeRecommendation(message)
+  }
+
+  const handleFeedback = async (feedback) => {
+    const turnId = result?.turn_id
+    if (!turnId || submittingFeedback) return
+    setSubmittingFeedback(true)
+    try {
+      await submitChatFeedback(turnId, feedback)
+      setFeedbackByTurn((prev) => ({ ...prev, [turnId]: feedback }))
+    } catch (err) {
+      setError(err.message || t('chat.errorMsg'))
+    } finally {
+      setSubmittingFeedback(false)
     }
   }
 
@@ -182,7 +215,9 @@ export function ChatPage({
           {/* Painel Esquerdo: Briefing */}
           <form
             onSubmit={handleSubmit}
-            className="border-b border-[#0C0C0D]/12 bg-[#FFFFFF] p-6 sm:p-10 lg:col-span-5 lg:border-r lg:border-b-0"
+            className={`border-b border-[#0C0C0D]/12 bg-[#FFFFFF] p-6 sm:p-10 lg:border-r lg:border-b-0 ${
+              user?.role === 'admin' ? 'lg:col-span-4' : 'lg:col-span-5'
+            }`}
           >
             <div className="flex items-center justify-between">
               <label
@@ -306,8 +341,12 @@ export function ChatPage({
             </div>
           </form>
 
-          {/* Painel Direito: Dossiê */}
-          <div className="bg-[#F4F4F0] p-6 sm:p-10 lg:col-span-7">
+          {/* Painel Central/Direito: Dossiê */}
+          <div
+            className={`bg-[#F4F4F0] p-6 sm:p-10 ${
+              user?.role === 'admin' ? 'lg:col-span-5' : 'lg:col-span-7'
+            }`}
+          >
             {loading ? (
               <div className="bg-[#0C0C0D] p-8 text-[#FFFFFF]">
                 <div className="flex items-center gap-3">
@@ -359,13 +398,38 @@ export function ChatPage({
                   </p>
                 </section>
 
-                {/* Modelos recomendados */}
-                {Array.isArray(result.recommendations) && result.recommendations.length > 0 ? (
+                {/* Modelos recomendados ou Qualificação */}
+                {result.is_qualification && Array.isArray(result.qualification_questions) && result.qualification_questions.length > 0 ? (
+                  <section className="border border-[#0C0C0D]/15 bg-[#FFFFFF] p-6">
+                    <div className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.2em] text-[#3A5200]">
+                      {lang === 'en' ? 'QUICK QUALIFICATION' : 'QUALIFICAÇÃO RÁPIDA'}
+                    </div>
+                    <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-[#0C0C0D]">
+                      {result.qualification_questions.map((q) => (
+                        <li key={q}>{q}</li>
+                      ))}
+                    </ul>
+                    <div className="mt-5 flex flex-wrap items-center gap-3">
+                      <span className="text-xs text-[#636369]">
+                        {lang === 'en'
+                          ? 'Answer in the field beside and submit, or:'
+                          : 'Responda no campo ao lado e envie, ou:'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => executeRecommendation(lastPrompt || message, { skipQualification: true })}
+                        className="pressable border border-[#0C0C0D] bg-[#C8FF00] px-4 py-2 font-mono-tech text-xs font-bold uppercase text-[#0C0C0D] hover:bg-[#B8EC00]"
+                      >
+                        {lang === 'en' ? 'Recommend directly →' : 'Recomendar direto →'}
+                      </button>
+                    </div>
+                  </section>
+                ) : Array.isArray(result.recommendations) && result.recommendations.length > 0 ? (
                   <section className="space-y-4">
                     <h2 className="font-mono-tech text-xs font-bold uppercase tracking-[0.18em] text-[#0C0C0D]">
                       {t('chat.recommendedModels')} ({result.recommendations.length})
                     </h2>
-                    {result.recommendations.map(({ sneaker, justification }, idx) => {
+                    {result.recommendations.map(({ sneaker, adherence_pct: adherencePct, justification, sources }, idx) => {
                       const isSelected = compareIds.includes(sneaker.id)
                       const comparable = hasComparableMetrics(sneaker)
                       const delay = STAGGER_DELAYS[Math.min(idx, STAGGER_DELAYS.length - 1)]
@@ -391,14 +455,40 @@ export function ChatPage({
                                 {sneaker.name}
                               </h3>
                             </div>
-                            <span className="bg-[#0C0C0D] px-3 py-1 font-mono-tech text-xs font-bold text-[#C8FF00]">
-                              {formatPrice(sneaker, lang)}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {typeof adherencePct === 'number' && adherencePct > 0 && (
+                                <span className="bg-[#C8FF00] px-2.5 py-1 font-mono-tech text-xs font-extrabold text-[#0C0C0D]">
+                                  {lang === 'en' ? `Match: ${adherencePct}%` : `Aderência: ${adherencePct}%`}
+                                </span>
+                              )}
+                              <span className="bg-[#0C0C0D] px-3 py-1 font-mono-tech text-xs font-bold text-[#C8FF00]">
+                                {formatPrice(sneaker, lang)}
+                              </span>
+                            </div>
                           </div>
 
                           <p className="mt-3 text-xs leading-relaxed text-[#636369]">
                             {justification}
                           </p>
+
+                          {Array.isArray(sources) && sources.length > 0 && (
+                            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono-tech text-[10px] uppercase text-[#636369]">
+                                {lang === 'en' ? 'Sources:' : 'Fontes:'}
+                              </span>
+                              {sources.map((src) => (
+                                <a
+                                  key={src.url}
+                                  href={src.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="border border-[#0C0C0D]/15 bg-[#F4F4F0] px-2 py-0.5 font-mono-tech text-[10px] text-[#0C0C0D] hover:border-[#0C0C0D] hover:bg-[#C8FF00]"
+                                >
+                                  {src.title || src.url} ↗
+                                </a>
+                              ))}
+                            </div>
+                          )}
 
                           {sneaker.ratings && (
                             <div className="mt-4 grid grid-cols-5 gap-px bg-[#0C0C0D]/10 ring-1 ring-[#0C0C0D]/10">
@@ -453,9 +543,46 @@ export function ChatPage({
                     </div>
                     <p className="mt-2 text-xs leading-relaxed text-[#636369]">
                       {lang === 'en'
-                        ? 'No vectorized sneakers matched the current filters. Try relaxing category, brand, or price ceiling.'
-                        : 'Nenhum tênis vetorizado correspondeu aos filtros informados. Tente ampliar categoria, marca ou teto de preço.'}
+                        ? 'No validated sneakers matched the current filters or guardrails. Try relaxing category, brand, or price ceiling.'
+                        : 'Nenhum tênis validado correspondeu aos filtros ou guardrails informados. Tente ampliar categoria, marca ou teto de preço.'}
                     </p>
+                  </section>
+                )}
+
+                {/* Feedback Útil / Não útil */}
+                {result.turn_id && (
+                  <section className="flex flex-wrap items-center justify-between gap-3 border border-[#0C0C0D]/12 bg-[#FFFFFF] px-5 py-3.5">
+                    <span className="font-mono-tech text-xs text-[#636369]">
+                      {lang === 'en' ? 'Was this response helpful?' : 'Esta resposta foi útil?'}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={submittingFeedback}
+                        onClick={() => handleFeedback('useful')}
+                        aria-pressed={feedbackByTurn[result.turn_id] === 'useful'}
+                        className={`pressable border px-3.5 py-1.5 font-mono-tech text-xs font-bold uppercase ${
+                          feedbackByTurn[result.turn_id] === 'useful'
+                            ? 'border-[#0C0C0D] bg-[#C8FF00] text-[#0C0C0D]'
+                            : 'border-[#0C0C0D]/20 bg-[#F4F4F0] text-[#0C0C0D] hover:border-[#0C0C0D]'
+                        }`}
+                      >
+                        {lang === 'en' ? 'Helpful' : 'Útil'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submittingFeedback}
+                        onClick={() => handleFeedback('not_useful')}
+                        aria-pressed={feedbackByTurn[result.turn_id] === 'not_useful'}
+                        className={`pressable border px-3.5 py-1.5 font-mono-tech text-xs font-bold uppercase ${
+                          feedbackByTurn[result.turn_id] === 'not_useful'
+                            ? 'border-red-700 bg-red-600 text-[#FFFFFF]'
+                            : 'border-[#0C0C0D]/20 bg-[#F4F4F0] text-[#0C0C0D] hover:border-[#0C0C0D]'
+                        }`}
+                      >
+                        {lang === 'en' ? 'Not helpful' : 'Não útil'}
+                      </button>
+                    </div>
                   </section>
                 )}
 
@@ -486,6 +613,96 @@ export function ChatPage({
               </div>
             )}
           </div>
+
+          {/* Painel Direito Exclusivo Admin: Raio-X RAG em Tempo Real */}
+          {user?.role === 'admin' && (
+            <aside
+              aria-label="Raio-X RAG"
+              className="dark-surface border-t border-[#0C0C0D]/12 bg-[#0C0C0D] p-5 text-[#F4F4F0] lg:col-span-3 lg:border-t-0 lg:border-l lg:border-[#FFFFFF]/12"
+            >
+              <div className="flex items-center justify-between border-b border-white/12 pb-3">
+                <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.18em] text-[#C8FF00]">
+                  RAIO-X RAG · ADMIN
+                </span>
+                {result?.rag_diagnostics?.latency && (
+                  <span className="bg-[#C8FF00]/15 px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[#C8FF00]">
+                    {result.rag_diagnostics.latency.total_ms ?? 0} ms
+                  </span>
+                )}
+              </div>
+
+              {!result?.rag_diagnostics ? (
+                <p className="mt-4 font-mono-tech text-xs text-white/55">
+                  {lang === 'en'
+                    ? 'Run a query to inspect rewritten query, similarity threshold, retrieved chunks, and stage latencies.'
+                    : 'Envie uma consulta para inspecionar query reescrita, threshold de similaridade, chunks recuperados e latências por etapa.'}
+                </p>
+              ) : (
+                <div className="mt-4 space-y-4">
+                  <div className="border border-white/12 bg-[#141418] p-3">
+                    <div className="font-mono-tech text-[10px] uppercase text-white/50">
+                      {lang === 'en' ? 'Rewritten Query' : 'Query Reescrita'}
+                    </div>
+                    <p className="mt-1 text-xs text-[#F4F4F0]">
+                      {result.rag_diagnostics.rewritten_query || '—'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="border border-white/12 bg-[#141418] p-3">
+                      <div className="font-mono-tech text-[10px] uppercase text-white/50">
+                        Threshold
+                      </div>
+                      <div className="mt-1 font-mono-tech text-sm font-bold text-[#C8FF00]">
+                        {Number(result.rag_diagnostics.similarity_threshold || 0).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="border border-white/12 bg-[#141418] p-3">
+                      <div className="font-mono-tech text-[10px] uppercase text-white/50">
+                        {lang === 'en' ? 'Vector / LLM' : 'Vetor / LLM'}
+                      </div>
+                      <div className="mt-1 font-mono-tech text-xs font-bold text-white">
+                        {result.rag_diagnostics.latency?.vector_search_ms ?? 0}ms /{' '}
+                        {result.rag_diagnostics.latency?.llm_generation_ms ?? 0}ms
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-white/60">
+                      {lang === 'en' ? 'Retrieved Chunks' : 'Chunks Recuperados'} (
+                      {Array.isArray(result.rag_diagnostics.chunks)
+                        ? result.rag_diagnostics.chunks.length
+                        : 0}
+                      )
+                    </div>
+                    <div className="mt-2 max-h-96 space-y-2 overflow-y-auto pr-1">
+                      {(result.rag_diagnostics.chunks || []).map((chunk, idx) => (
+                        <div
+                          key={`${chunk.sneaker_id || idx}-${idx}`}
+                          className="border border-white/10 bg-[#141418] p-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-xs font-bold text-white">
+                              {chunk.sneaker_name || chunk.sneaker_id}
+                            </span>
+                            <span className="shrink-0 bg-[#C8FF00] px-1.5 py-0.5 font-mono-tech text-[10px] font-extrabold text-[#0C0C0D]">
+                              {Math.round((chunk.similarity_score || 0) * 100)}%
+                            </span>
+                          </div>
+                          {chunk.excerpt && (
+                            <p className="mt-1.5 text-[11px] leading-relaxed text-white/65">
+                              {chunk.excerpt}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </aside>
+          )}
         </div>
       )}
     </div>

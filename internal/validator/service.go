@@ -150,6 +150,9 @@ func (s *Service) ProcessSneaker(ctx context.Context, sneaker models.Tenis) erro
 		if cohesion != nil && strings.TrimSpace(cohesion.Reason) != "" {
 			reason = fmt.Sprintf("coesão semântica reprovada: %s", cohesion.Reason)
 		}
+		if shouldHoldForHumanVerification(cohesion, sneaker, s.cfg.MaxRetries) {
+			return s.holdForHumanVerification(ctx, sneaker.ID, reason)
+		}
 		return s.triggerRollback(ctx, sneaker.ID, reason)
 	}
 
@@ -209,6 +212,37 @@ func (s *Service) triggerRollback(ctx context.Context, sneakerID bson.ObjectID, 
 		SneakerID: sneakerID.Hex(),
 		Status:    "rollback:" + nextStatus,
 		Error:     reason,
+	})
+	return nil
+}
+
+func shouldHoldForHumanVerification(cohesion *models.CohesionOutcome, sneaker models.Tenis, maxRetries int) bool {
+	if maxRetries > 0 && sneaker.ValidationAttempts+1 >= maxRetries {
+		return true
+	}
+	if cohesion == nil {
+		return false
+	}
+	combined := strings.ToLower(cohesion.Reason + " " + strings.Join(cohesion.Inconsistencies, " "))
+	return strings.Contains(combined, "conflit") || strings.Contains(combined, "contradit") || strings.Contains(combined, "diverg")
+}
+
+func (s *Service) holdForHumanVerification(ctx context.Context, sneakerID bson.ObjectID, reason string) error {
+	if err := s.shoeRepo.HoldForHumanVerification(ctx, sneakerID, reason); err != nil {
+		s.emitter.Emit(queryGenerator.PipelineEvent{
+			Stage:     StageValidationRating,
+			SneakerID: sneakerID.Hex(),
+			Status:    "error",
+			Error:     err.Error(),
+		})
+		return err
+	}
+	s.emitter.Emit(queryGenerator.PipelineEvent{
+		Stage:     StageValidationRating,
+		SneakerID: sneakerID.Hex(),
+		Status:    models.StatusHumanVerification,
+		Progress:  75,
+		Message:   reason,
 	})
 	return nil
 }

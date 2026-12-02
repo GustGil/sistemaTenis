@@ -75,6 +75,8 @@ export async function listSneakers(filters = {}) {
   const params = new URLSearchParams()
   const entries = {
     category: filters.category,
+    modality: filters.modality,
+    search: filters.search,
     brand: filters.brand,
     min_price_cents: filters.min_price_cents,
     max_price_cents: filters.max_price_cents,
@@ -99,14 +101,20 @@ export async function listSneakers(filters = {}) {
   }
 }
 
+export function getSneakerModalities() {
+  return request('/sneakers/modalities', { method: 'GET' })
+}
+
 export function getSneakerById(id) {
   return request(`/sneakers/${encodeURIComponent(id)}`, { method: 'GET' })
 }
 
 export function compareSneakers(ids = []) {
   const clean = ids.map((id) => String(id).trim()).filter(Boolean)
-  const qs = new URLSearchParams({ ids: clean.join(',') }).toString()
-  return request(`/sneakers/compare?${qs}`, { method: 'GET' })
+  return request('/sneakers/compare', {
+    method: 'POST',
+    body: JSON.stringify({ ids: clean }),
+  })
 }
 
 export function askChatRecommendations(body, { idempotencyKey } = {}) {
@@ -115,6 +123,13 @@ export function askChatRecommendations(body, { idempotencyKey } = {}) {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
+  })
+}
+
+export function submitChatFeedback(turnId, feedback) {
+  return request(`/chat/turns/${encodeURIComponent(turnId)}/feedback`, {
+    method: 'POST',
+    body: JSON.stringify({ feedback }),
   })
 }
 
@@ -168,6 +183,52 @@ export function rollbackSneaker(id, targetStatus, reason = 'Rollback manual pelo
     method: 'POST',
     body: JSON.stringify({ target_status: targetStatus, reason }),
   })
+}
+
+export function listHumanVerification() {
+  return request('/pipeline/human-verification', { method: 'GET' })
+}
+
+export function approveHumanVerification(id, patch = {}) {
+  return request(`/pipeline/human-verification/${encodeURIComponent(id)}/approve`, {
+    method: 'POST',
+    body: JSON.stringify(patch),
+  })
+}
+
+export function rejectHumanVerification(id, reason = '') {
+  return request(`/pipeline/human-verification/${encodeURIComponent(id)}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  })
+}
+
+export function getAdminSettings() {
+  return request('/admin/settings', { method: 'GET' })
+}
+
+export function updateAdminSettings(payload) {
+  return request('/admin/settings', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function listChatAudits({ filter = 'all', page = 1, limit = 20 } = {}) {
+  const qs = new URLSearchParams({
+    filter,
+    page: String(page),
+    limit: String(limit),
+  }).toString()
+  const payload = await requestEnvelope(`/admin/chat-audits?${qs}`, { method: 'GET' })
+  return {
+    items: Array.isArray(payload.data) ? payload.data : [],
+    meta: payload.meta || { page, limit, total: 0, filter },
+  }
+}
+
+export function getChatAuditDetail(sessionId) {
+  return request(`/admin/chat-audits/${encodeURIComponent(sessionId)}`, { method: 'GET' })
 }
 
 export function subscribePipelineEvents({ onStatus, onPipeline, onOpen, onError }) {
