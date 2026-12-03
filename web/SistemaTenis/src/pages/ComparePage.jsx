@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { compareSneakers } from '../api/client'
 import { RadarChart } from '../components/RadarChart'
 import { RatingMeter } from '../components/RatingMeter'
+import { SneakerImage } from '../components/SneakerImage'
 import { useI18n } from '../i18n/useI18n.js'
 import { formatMillimeters, formatPrice, getRatingMetrics, RADAR_PALETTE } from '../utils/format'
 
@@ -76,6 +77,7 @@ export function ComparePage({
         id: shoe.id,
         name: shoe.name,
         ratings: shoe.ratings,
+        sneaker: shoe,
         color: RADAR_PALETTE[idx % RADAR_PALETTE.length],
       })),
     [data.sneakers]
@@ -204,6 +206,9 @@ export function ComparePage({
                           className="h-3 w-3 shrink-0"
                           style={{ backgroundColor: entry.color }}
                         />
+                        <div className="h-9 w-12 shrink-0 overflow-hidden border border-white/15 bg-[#141417]">
+                          <SneakerImage sneaker={entry.sneaker} alt={entry.name} />
+                        </div>
                         <span className="font-display truncate text-xl font-bold uppercase text-[#FFFFFF]">
                           {entry.name}
                         </span>
@@ -257,9 +262,14 @@ export function ComparePage({
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-display text-lg font-extrabold uppercase text-[#0C0C0D]">
-                        {shoe.name}
-                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <div className="h-10 w-14 shrink-0 overflow-hidden border border-[#0C0C0D]/15 bg-[#141417]">
+                          <SneakerImage sneaker={shoe} alt={shoe.name} />
+                        </div>
+                        <span className="font-display text-lg font-extrabold uppercase text-[#0C0C0D]">
+                          {shoe.name}
+                        </span>
+                      </div>
                       {isOverallWinner && (
                         <span className="bg-[#0C0C0D] px-2 py-0.5 font-mono-tech text-[10px] font-bold uppercase text-[#C8FF00]">
                           ★ {lang === 'en' ? 'Best Choice' : 'Melhor Escolha'}
@@ -317,6 +327,9 @@ export function ComparePage({
                           isOverallWinner ? 'bg-[#C8FF00]/15' : ''
                         }`}
                       >
+                        <div className="mb-3 aspect-[16/10] w-full overflow-hidden border border-[#0C0C0D]/10 bg-[#141417]">
+                          <SneakerImage sneaker={shoe} alt={shoe.name} />
+                        </div>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <span className="h-2.5 w-2.5" style={{ backgroundColor: color }} />
@@ -468,6 +481,9 @@ export function ComparePage({
                       className="flex flex-col justify-between border border-[#0C0C0D]/12 bg-[#F4F4F0] p-4"
                     >
                       <div>
+                        <div className="mb-3 aspect-[16/10] w-full overflow-hidden border border-[#0C0C0D]/10 bg-[#141417]">
+                          <SneakerImage sneaker={pair} alt={pair.name} />
+                        </div>
                         <span className="font-mono-tech text-[10px] font-bold uppercase tracking-wider text-[#636369]">
                           {pair.brand || 'MODEL'}
                         </span>

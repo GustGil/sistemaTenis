@@ -1,0 +1,84 @@
+{
+  "uid": "trainki-demand-gaps",
+  "title": "TRAINKI · 03 Demanda vs. Lacunas do Catálogo",
+  "tags": ["trainki", "catalog", "modalities"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "templating": {
+    "list": [
+      {
+        "name": "modality",
+        "label": "Modalidade",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+        "query": "label_values(trainki_modality_searches_total, modality)",
+        "includeAll": true,
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "barchart",
+      "title": "Demanda por Modalidade Esportiva",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (modality) (trainki_modality_searches_total{modality=~\"$modality\"})",
+          "legendFormat": "{{modality}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "barchart",
+      "title": "Bloqueios por Guardrail por Motivo (Lacunas de Dados)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (reason) (trainki_chat_guardrail_triggers_total)",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "red", "value": 20 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Cruzamento Temporal: Buscas por Modalidade vs. Acionamentos de Guardrail",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "sum(rate(trainki_modality_searches_total{modality=~\"$modality\"}[15m])) * 60",
+          "legendFormat": "Buscas de Modalidade / min",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(trainki_chat_guardrail_triggers_total[15m])) * 60",
+          "legendFormat": "Bloqueios Guardrail / min",
+          "refId": "B"
+        }
+      ]
+    }
+  ]
+}

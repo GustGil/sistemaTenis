@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getSneakerById } from '../api/client'
 import { RadarChart } from '../components/RadarChart'
 import { RatingMeter } from '../components/RatingMeter'
+import { SneakerImage } from '../components/SneakerImage'
 import { useI18n } from '../i18n/useI18n.js'
 import {
   computeAverageRating,
@@ -160,26 +161,37 @@ export function SneakerDetailPage({
             )}
           </div>
 
-          <div className="flex flex-wrap items-end gap-10 lg:col-span-4 lg:justify-end">
-            <div>
-              <div className="font-mono-tech text-[10px] uppercase tracking-widest text-[#FFFFFF]/50">
-                {t('drawer.referencePrice')}
-              </div>
-              <div className="mt-1 font-mono-tech text-2xl font-bold text-[#FFFFFF]">
-                {formatPrice(sneaker, lang)}
-              </div>
+          <div className="flex flex-wrap items-end justify-between gap-6 lg:col-span-4 lg:flex-col lg:items-end">
+            <div className="aspect-[16/10] w-full max-w-[280px] overflow-hidden border border-[#FFFFFF]/15 bg-[#141417]">
+              <SneakerImage
+                sneaker={sneaker}
+                alt={sneaker.name}
+                loading="eager"
+                className="h-full w-full object-cover"
+              />
             </div>
 
-            {avg !== null && comparable && (
+            <div className="flex flex-wrap items-end gap-8">
               <div>
                 <div className="font-mono-tech text-[10px] uppercase tracking-widest text-[#FFFFFF]/50">
-                  {t('drawer.overallIndex')}
+                  {t('drawer.referencePrice')}
                 </div>
-                <div className="font-display text-6xl font-black leading-none text-[#C8FF00]">
-                  {avg}
+                <div className="mt-1 font-mono-tech text-2xl font-bold text-[#FFFFFF]">
+                  {formatPrice(sneaker, lang)}
                 </div>
               </div>
-            )}
+
+              {avg !== null && comparable && (
+                <div>
+                  <div className="font-mono-tech text-[10px] uppercase tracking-widest text-[#FFFFFF]/50">
+                    {t('drawer.overallIndex')}
+                  </div>
+                  <div className="font-display text-6xl font-black leading-none text-[#C8FF00]">
+                    {avg}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </section>

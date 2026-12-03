@@ -6,6 +6,7 @@ import (
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/api/middleware"
 	"sistemaTenis/internal/audit"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/settings"
 	"strconv"
@@ -40,6 +41,12 @@ func (h *AdminHandler) RegisterRoutes(_, _, admin *gin.RouterGroup) {
 	grp.PUT("/settings", h.UpdateSettings)
 	grp.GET("/chat-audits", h.ListChatAudits)
 	grp.GET("/chat-audits/:sessionId", h.GetChatAuditDetail)
+	grp.GET("/observability", h.GetObservability)
+}
+
+// GetObservability retorna o snapshot consolidado de FinOps, RAG, Scraper, Demanda e SRE para o painel /admin.
+func (h *AdminHandler) GetObservability(c *gin.Context) {
+	api.RespondSuccess(c, http.StatusOK, metrics.Default().Snapshot())
 }
 
 // GetSettings retorna as configurações atuais de guardrails e priorização comercial.

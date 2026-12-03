@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/promptGenerator"
 	"strconv"
@@ -712,6 +713,11 @@ func (g *GeminiProvider) EmbedText(ctx context.Context, text string) ([]float32,
 	if err := ValidateEmbedding(vec); err != nil {
 		return nil, err
 	}
+	estTokens := int64((len(trimmed) + 3) / 4)
+	if estTokens < 1 {
+		estTokens = 1
+	}
+	metrics.Default().RecordLLMUsage(model, estTokens, 0)
 	return vec, nil
 }
 
@@ -925,6 +931,9 @@ func (g *GeminiProvider) generateContentWithRetry(ctx context.Context, userPromp
 		resp, err := g.client.Models.GenerateContent(callCtx, g.model, genai.Text(userPrompt), config)
 		cancel()
 		if err == nil {
+			if resp != nil && resp.UsageMetadata != nil {
+				metrics.Default().RecordLLMUsage(g.model, int64(resp.UsageMetadata.PromptTokenCount), int64(resp.UsageMetadata.CandidatesTokenCount))
+			}
 			return resp, nil
 		}
 		lastErr = err
@@ -1002,6 +1011,9 @@ func (g *GeminiProvider) tryFallbackChain(ctx context.Context, userPrompt string
 		resp, err := g.client.Models.GenerateContent(callCtx, candidate, genai.Text(userPrompt), config)
 		cancel()
 		if err == nil && resp != nil {
+			if resp.UsageMetadata != nil {
+				metrics.Default().RecordLLMUsage(candidate, int64(resp.UsageMetadata.PromptTokenCount), int64(resp.UsageMetadata.CandidatesTokenCount))
+			}
 			log.Printf("[GEMINI] resposta obtida com sucesso via fallback %s", candidate)
 			return resp, nil
 		}

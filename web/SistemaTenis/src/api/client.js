@@ -231,6 +231,10 @@ export function getChatAuditDetail(sessionId) {
   return request(`/admin/chat-audits/${encodeURIComponent(sessionId)}`, { method: 'GET' })
 }
 
+export function getAdminObservability() {
+  return request('/admin/observability', { method: 'GET' })
+}
+
 export function subscribePipelineEvents({ onStatus, onPipeline, onOpen, onError }) {
   const source = new EventSource(`${API_BASE}/pipeline/events`, {
     withCredentials: true,

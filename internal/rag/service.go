@@ -10,6 +10,7 @@ import (
 	"sistemaTenis/internal/audit"
 	"sistemaTenis/internal/glossary"
 	"sistemaTenis/internal/llm"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/product"
 	"sistemaTenis/internal/settings"
@@ -299,7 +300,10 @@ func (s *Service) executeRecommend(ctx context.Context, input RecommendInput) (*
 	extractedMaxPrice := input.MaxPriceCents
 
 	if s.queryRewriter != nil {
-		if rw, rwErr := s.queryRewriter.RewriteAndExtractQuery(ctx, input.Message, history, canQualify); rwErr == nil && rw != nil {
+		rewriteStart := time.Now()
+		rw, rwErr := s.queryRewriter.RewriteAndExtractQuery(ctx, input.Message, history, canQualify)
+		metrics.Default().ObserveRAGStage("query_rewrite", time.Since(rewriteStart))
+		if rwErr == nil && rw != nil {
 			rewriteTokens = rw.Tokens
 			if strings.TrimSpace(rw.RewrittenQuery) != "" {
 				rewrittenQuery = strings.TrimSpace(rw.RewrittenQuery)
@@ -369,7 +373,9 @@ func (s *Service) executeRecommend(ctx context.Context, input RecommendInput) (*
 	if err != nil {
 		return nil, fmt.Errorf("erro na busca de tênis recomendados: %w", err)
 	}
-	vectorSearchMS := time.Since(vectorStart).Milliseconds()
+	vectorSearchDur := time.Since(vectorStart)
+	vectorSearchMS := vectorSearchDur.Milliseconds()
+	metrics.Default().ObserveRAGStage("vector_search", vectorSearchDur)
 
 	glossaryEntries, glossaryErr := s.glossaryRepo.VectorSearch(ctx, queryVec, DefaultGlossaryTopK, "")
 	if glossaryErr != nil {
@@ -386,6 +392,7 @@ func (s *Service) executeRecommend(ctx context.Context, input RecommendInput) (*
 	}
 
 	// 5. Scoring técnico, corte pelo similarity_threshold e re-ranking com bônus comercial apenas no desempate.
+	rerankStart := time.Now()
 	scored := scoreAndRankCandidates(candidates, rewrittenQuery, filter, runtimeCfg)
 	chunks := buildRetrievedChunks(scored)
 
@@ -395,8 +402,14 @@ func (s *Service) executeRecommend(ctx context.Context, input RecommendInput) (*
 			approved = append(approved, sc)
 		}
 	}
+	metrics.Default().ObserveRAGStage("rerank", time.Since(rerankStart))
 
 	if len(approved) == 0 {
+		reason := "below_threshold"
+		if len(candidates) == 0 {
+			reason = "no_candidates"
+		}
+		metrics.Default().IncGuardrailTrigger(reason)
 		totalMS := time.Since(totalStart).Milliseconds()
 		latency := models.TurnLatency{VectorSearchMS: vectorSearchMS, TotalMS: totalMS}
 		guardrailMsg := "Não encontrei tênis validados com aderência suficiente para os critérios e rigor configurados no momento."
@@ -432,7 +445,9 @@ func (s *Service) executeRecommend(ctx context.Context, input RecommendInput) (*
 
 	llmStart := time.Now()
 	synthesis, synthErr := s.recommender.RecommendSneakers(ctx, rewrittenQuery, approvedShoes, glossaryEntries)
-	llmMS := time.Since(llmStart).Milliseconds()
+	llmDur := time.Since(llmStart)
+	llmMS := llmDur.Milliseconds()
+	metrics.Default().ObserveRAGStage("llm_generation", llmDur)
 
 	var finalRecs []RecommendedSneaker
 	var answerText string
@@ -506,6 +521,9 @@ func (s *Service) executeRecommend(ctx context.Context, input RecommendInput) (*
 
 	// 7. Cardinalidade dinâmica: >=90% -> 1; 78..89% -> 2; <78% -> 3 (respeitando TopK se menor).
 	finalRecs = applyDynamicCardinality(finalRecs, input.TopK)
+	for _, rec := range finalRecs {
+		metrics.Default().ObserveAdherence(rec.AdherencePct)
+	}
 
 	totalMS := time.Since(totalStart).Milliseconds()
 	latency := models.TurnLatency{

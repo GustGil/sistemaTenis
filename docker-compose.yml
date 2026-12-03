@@ -14,6 +14,8 @@ services:
       API_PORT: "8080"
       GIN_MODE: ${GIN_MODE:-release}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      METRICS_BASIC_AUTH_USER: ${METRICS_BASIC_AUTH_USER:-prometheus}
+      METRICS_BASIC_AUTH_PASS: ${METRICS_BASIC_AUTH_PASS:-change-me-metrics}
     ports:
       - "${API_PORT:-8080}:8080"
     healthcheck:
@@ -110,6 +112,60 @@ services:
       - workers
     networks:
       - trainki-net
+
+  # ============================================================================
+  # Observabilidade: Prometheus (Scrape 15s) & Grafana (Dashboards + Alertas)
+  # ============================================================================
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: trainki-prometheus
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      METRICS_BASIC_AUTH_USER: ${METRICS_BASIC_AUTH_USER:-prometheus}
+      METRICS_BASIC_AUTH_PASS: ${METRICS_BASIC_AUTH_PASS:-change-me-metrics}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sed -e "s|\$${METRICS_BASIC_AUTH_USER:-prometheus}|$$METRICS_BASIC_AUTH_USER|g" \
+            -e "s|\$${METRICS_BASIC_AUTH_PASS:-change-me-metrics}|$$METRICS_BASIC_AUTH_PASS|g" \
+            /etc/prometheus/prometheus.yml.tmpl > /tmp/prometheus.yml
+        exec /bin/prometheus --config.file=/tmp/prometheus.yml --storage.tsdb.path=/prometheus --web.enable-lifecycle
+    volumes:
+      - ./docs/observability/prometheus.yml:/etc/prometheus/prometheus.yml.tmpl:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - trainki-net
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: trainki-grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      FINOPS_DAILY_BUDGET_USD: ${FINOPS_DAILY_BUDGET_USD:-5.0}
+      USD_BRL_RATE: ${USD_BRL_RATE:-5.80}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-http://localhost:9999/webhook}
+    volumes:
+      - ./docs/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docs/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3001}:3000"
+    networks:
+      - trainki-net
+
+volumes:
+  prometheus_data:
+  grafana_data:
 
 networks:
   trainki-net:

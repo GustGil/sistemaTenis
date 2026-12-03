@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/crawler"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/product"
 	"strconv"
@@ -71,6 +72,9 @@ func (h *SneakerHandler) List(c *gin.Context) {
 	if err != nil {
 		api.RespondError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "erro ao listar tênis")
 		return
+	}
+	if modSlug := models.NormalizeModality(filter.Modality); modSlug != "" {
+		metrics.Default().IncModalitySearch(modSlug)
 	}
 
 	page := filter.Page

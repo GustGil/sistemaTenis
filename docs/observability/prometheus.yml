@@ -1,0 +1,17 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: trainki-api
+    scrape_interval: 15s
+    metrics_path: /metrics
+    basic_auth:
+      username: ${METRICS_BASIC_AUTH_USER:-prometheus}
+      password: ${METRICS_BASIC_AUTH_PASS:-change-me-metrics}
+    static_configs:
+      - targets:
+          - api:8080
+        labels:
+          service: trainki-api
+          env: local
