@@ -1,0 +1,165 @@
+{
+  "uid": "trainki-scraper-gov",
+  "title": "TRAINKI · 02 Governança da Coleta",
+  "tags": ["trainki", "scraper", "governance"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "templating": {
+    "list": [
+      {
+        "name": "status",
+        "label": "Status",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+        "query": "label_values(trainki_scraper_items_total, status)",
+        "includeAll": true,
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" }
+      },
+      {
+        "name": "source",
+        "label": "Fonte",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+        "query": "label_values(trainki_scraper_items_total, source)",
+        "includeAll": true,
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Autonomia do Pipeline (% AUTO_VALIDATED)",
+      "gridPos": { "h": 5, "w": 8, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "100 * sum(trainki_scraper_items_total{status=\"AUTO_VALIDATED\",source=~\"$source\"}) / clamp_min(sum(trainki_scraper_items_total{source=~\"$source\"}), 1)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 70 },
+              { "color": "green", "value": 85 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Retidos em HUMAN_VERIFICATION (%) — Meta < 30%",
+      "gridPos": { "h": 5, "w": 8, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "100 * sum(trainki_scraper_items_total{status=\"HUMAN_VERIFICATION\",source=~\"$source\"}) / clamp_min(sum(trainki_scraper_items_total{source=~\"$source\"}), 1)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 15 },
+              { "color": "red", "value": 30 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Total de Erros de Scraping",
+      "gridPos": { "h": 5, "w": 8, "x": 16, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        { "expr": "sum(trainki_scraper_errors_total{source=~\"$source\"})", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "red", "value": 20 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Funil Histórico de Ingestão (AUTO_VALIDATED vs HUMAN_VERIFICATION vs REJECTED)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (status) (increase(trainki_scraper_items_total{status=~\"$status\",source=~\"$source\"}[1h]))",
+          "legendFormat": "{{status}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Duração P95 de Raspagem por Fonte Externa",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(trainki_scraper_duration_seconds_bucket{source=~\"$source\"}[15m])) by (le, source))",
+          "legendFormat": "{{source}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "thresholdsStyle": { "mode": "line" } },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 8 },
+              { "color": "red", "value": 15 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "barchart",
+      "title": "Falhas de Raspagem por Fonte e Tipo",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (source, error_type) (trainki_scraper_errors_total{source=~\"$source\"})",
+          "legendFormat": "{{source}} · {{error_type}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

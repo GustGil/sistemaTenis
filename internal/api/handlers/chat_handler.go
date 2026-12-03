@@ -7,6 +7,7 @@ import (
 	"sistemaTenis/internal/api"
 	"sistemaTenis/internal/api/middleware"
 	"sistemaTenis/internal/audit"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/rag"
 	"strings"
@@ -136,6 +137,12 @@ func (h *ChatHandler) RecordFeedback(c *gin.Context) {
 		}
 		api.RespondError(c, http.StatusInternalServerError, "FEEDBACK_ERROR", err.Error())
 		return
+	}
+
+	if updated.Feedback == models.FeedbackUseful {
+		metrics.Default().IncChatFeedback("POSITIVE")
+	} else if updated.Feedback == models.FeedbackNotUseful {
+		metrics.Default().IncChatFeedback("NEGATIVE")
 	}
 
 	api.RespondSuccess(c, http.StatusOK, gin.H{

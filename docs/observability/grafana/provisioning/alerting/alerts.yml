@@ -1,0 +1,131 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: trainki-sre-finops-alerts
+    folder: TRAINKI
+    interval: 1m
+    rules:
+      - uid: trainki-alert-scraper-breakage
+        title: Quebra de Scraper (>30% HUMAN_VERIFICATION em 1h)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: trainki-prometheus
+            model:
+              expr: sum(rate(trainki_scraper_items_total{status="HUMAN_VERIFICATION"}[1h])) / clamp_min(sum(rate(trainki_scraper_items_total[1h])), 1e-9)
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0.30]
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: Mais de 30% dos itens coletados na última hora foram retidos em HUMAN_VERIFICATION.
+        labels:
+          severity: critical
+          domain: scraper
+
+      - uid: trainki-alert-chat-latency-p95
+        title: Degradação de Latência do Chat (P95 > 5s por 5m)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: trainki-prometheus
+            model:
+              expr: histogram_quantile(0.95, sum(rate(trainki_http_request_duration_seconds_bucket{route="/api/v1/chat/recommendations"}[5m])) by (le))
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [5]
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: Latência P95 da rota /api/v1/chat/recommendations ultrapassou 5 segundos por 5 minutos consecutivos.
+        labels:
+          severity: critical
+          domain: rag
+
+      - uid: trainki-alert-finops-daily-budget
+        title: Alerta de Orçamento FinOps Diário (24h)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            datasourceUid: trainki-prometheus
+            model:
+              expr: sum(increase(trainki_llm_estimated_cost_usd_total[24h]))
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [${FINOPS_DAILY_BUDGET_USD}]
+        noDataState: OK
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          summary: Custo estimado de LLM nas últimas 24h ultrapassou o teto diário configurado (FINOPS_DAILY_BUDGET_USD).
+        labels:
+          severity: warning
+          domain: finops
+
+      - uid: trainki-alert-guardrail-spike
+        title: Pico de Bloqueio por Guardrail (+50% em 30m)
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: trainki-prometheus
+            model:
+              expr: sum(rate(trainki_chat_guardrail_triggers_total[30m])) / clamp_min(sum(rate(trainki_chat_guardrail_triggers_total[30m] offset 30m)), 0.001)
+              instant: true
+              refId: A
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [1.5]
+        noDataState: OK
+        execErrState: Alerting
+        for: 5m
+        annotations:
+          summary: A taxa de acionamentos de guardrail subiu mais de 50% nos últimos 30 minutos em relação à janela anterior.
+        labels:
+          severity: warning
+          domain: rag

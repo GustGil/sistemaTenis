@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/product"
 	"sistemaTenis/internal/queryGenerator"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -655,5 +659,11 @@ func TestService_ProcessSneaker_RetainsInHumanVerificationOnConflict(t *testing.
 	}
 	if stored.ConflictReason == "" {
 		t.Fatal("expected non-empty conflict_reason when retained in HUMAN_VERIFICATION")
+	}
+
+	mRec := httptest.NewRecorder()
+	metrics.Default().Handler().ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.Contains(mRec.Body.String(), `trainki_scraper_items_total{source="unknown",status="HUMAN_VERIFICATION"}`) {
+		t.Fatalf("expected HUMAN_VERIFICATION scraper metric incremented, got:\n%s", mRec.Body.String())
 	}
 }

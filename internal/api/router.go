@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sistemaTenis/internal/metrics"
 	"strings"
 	"time"
 
@@ -18,22 +19,28 @@ type RouteRegistrar interface {
 
 // RouterConfig agrupa os middlewares e registradores de rotas da API.
 type RouterConfig struct {
-	RequireAuth  gin.HandlerFunc
-	RequireAdmin gin.HandlerFunc
-	HealthCheck  gin.HandlerFunc
-	FrontendDir  string
-	Registrars   []RouteRegistrar
+	RequireAuth     gin.HandlerFunc
+	RequireAdmin    gin.HandlerFunc
+	HealthCheck     gin.HandlerFunc
+	MetricsRegistry *metrics.Registry
+	FrontendDir     string
+	Registrars      []RouteRegistrar
 }
 
 // NewRouter cria e configura o engine Gin com recuperação de pânico, logging estruturado e grupos de rotas.
 func NewRouter(cfg RouterConfig) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	r.Use(gin.Recovery(), structuredLogger())
+	reg := cfg.MetricsRegistry
+	if reg == nil {
+		reg = metrics.Default()
+	}
+	r.Use(gin.Recovery(), structuredLogger(), metrics.HTTPMiddleware(reg))
 
 	if cfg.HealthCheck != nil {
 		r.GET("/health", cfg.HealthCheck)
 	}
+	r.GET("/metrics", metrics.BasicAuthMetricsHandler(reg))
 
 	v1 := r.Group("/api/v1")
 

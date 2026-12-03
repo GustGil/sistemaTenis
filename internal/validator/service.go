@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sistemaTenis/internal/llm"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/product"
 	"sistemaTenis/internal/queryGenerator"
@@ -151,7 +152,7 @@ func (s *Service) ProcessSneaker(ctx context.Context, sneaker models.Tenis) erro
 			reason = fmt.Sprintf("coesão semântica reprovada: %s", cohesion.Reason)
 		}
 		if shouldHoldForHumanVerification(cohesion, sneaker, s.cfg.MaxRetries) {
-			return s.holdForHumanVerification(ctx, sneaker.ID, reason)
+			return s.holdForHumanVerification(ctx, sneaker, reason)
 		}
 		return s.triggerRollback(ctx, sneaker.ID, reason)
 	}
@@ -183,6 +184,7 @@ func (s *Service) ProcessSneaker(ctx context.Context, sneaker models.Tenis) erro
 		})
 		return err
 	}
+	metrics.Default().IncScraperItem("AUTO_VALIDATED", sneaker.Url)
 
 	s.emitter.Emit(queryGenerator.PipelineEvent{
 		Stage:     StageValidationRating,
@@ -206,6 +208,9 @@ func (s *Service) triggerRollback(ctx context.Context, sneakerID bson.ObjectID, 
 		})
 		return err
 	}
+	if nextStatus == models.StatusValidationFailed {
+		metrics.Default().IncScraperItem("REJECTED", "")
+	}
 
 	s.emitter.Emit(queryGenerator.PipelineEvent{
 		Stage:     StageValidationRating,
@@ -227,19 +232,20 @@ func shouldHoldForHumanVerification(cohesion *models.CohesionOutcome, sneaker mo
 	return strings.Contains(combined, "conflit") || strings.Contains(combined, "contradit") || strings.Contains(combined, "diverg")
 }
 
-func (s *Service) holdForHumanVerification(ctx context.Context, sneakerID bson.ObjectID, reason string) error {
-	if err := s.shoeRepo.HoldForHumanVerification(ctx, sneakerID, reason); err != nil {
+func (s *Service) holdForHumanVerification(ctx context.Context, sneaker models.Tenis, reason string) error {
+	if err := s.shoeRepo.HoldForHumanVerification(ctx, sneaker.ID, reason); err != nil {
 		s.emitter.Emit(queryGenerator.PipelineEvent{
 			Stage:     StageValidationRating,
-			SneakerID: sneakerID.Hex(),
+			SneakerID: sneaker.ID.Hex(),
 			Status:    "error",
 			Error:     err.Error(),
 		})
 		return err
 	}
+	metrics.Default().IncScraperItem("HUMAN_VERIFICATION", sneaker.Url)
 	s.emitter.Emit(queryGenerator.PipelineEvent{
 		Stage:     StageValidationRating,
-		SneakerID: sneakerID.Hex(),
+		SneakerID: sneaker.ID.Hex(),
 		Status:    models.StatusHumanVerification,
 		Progress:  75,
 		Message:   reason,

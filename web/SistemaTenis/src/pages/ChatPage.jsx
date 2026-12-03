@@ -1,6 +1,7 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { useEffect, useState } from 'react'
 import { askChatRecommendations, submitChatFeedback } from '../api/client'
+import { SneakerImage } from '../components/SneakerImage'
 import { useI18n } from '../i18n/useI18n.js'
 import { formatPrice, getRatingMetrics, hasComparableMetrics } from '../utils/format'
 
@@ -446,30 +447,37 @@ export function ChatPage({
                           transition={{ duration: 0.22, delay, ease: [0.23, 1, 0.32, 1] }}
                           className="border border-[#0C0C0D]/12 bg-[#FFFFFF] p-6"
                         >
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
-                              <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#3A5200]">
-                                {sneaker.brand} · {sneaker.category}
-                              </div>
-                              <h3 className="font-display mt-1 text-3xl font-extrabold uppercase text-[#0C0C0D]">
-                                {sneaker.name}
-                              </h3>
+                          <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                            <div className="aspect-[16/10] w-full shrink-0 overflow-hidden border border-[#0C0C0D]/12 bg-[#141417] sm:w-44">
+                              <SneakerImage sneaker={sneaker} alt={sneaker.name} />
                             </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              {typeof adherencePct === 'number' && adherencePct > 0 && (
-                                <span className="bg-[#C8FF00] px-2.5 py-1 font-mono-tech text-xs font-extrabold text-[#0C0C0D]">
-                                  {lang === 'en' ? `Match: ${adherencePct}%` : `Aderência: ${adherencePct}%`}
-                                </span>
-                              )}
-                              <span className="bg-[#0C0C0D] px-3 py-1 font-mono-tech text-xs font-bold text-[#C8FF00]">
-                                {formatPrice(sneaker, lang)}
-                              </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                  <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#3A5200]">
+                                    {sneaker.brand} · {sneaker.category}
+                                  </div>
+                                  <h3 className="font-display mt-1 text-3xl font-extrabold uppercase text-[#0C0C0D]">
+                                    {sneaker.name}
+                                  </h3>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {typeof adherencePct === 'number' && adherencePct > 0 && (
+                                    <span className="bg-[#C8FF00] px-2.5 py-1 font-mono-tech text-xs font-extrabold text-[#0C0C0D]">
+                                      {lang === 'en' ? `Match: ${adherencePct}%` : `Aderência: ${adherencePct}%`}
+                                    </span>
+                                  )}
+                                  <span className="bg-[#0C0C0D] px-3 py-1 font-mono-tech text-xs font-bold text-[#C8FF00]">
+                                    {formatPrice(sneaker, lang)}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <p className="mt-3 text-xs leading-relaxed text-[#636369]">
+                                {justification}
+                              </p>
                             </div>
                           </div>
-
-                          <p className="mt-3 text-xs leading-relaxed text-[#636369]">
-                            {justification}
-                          </p>
 
                           {Array.isArray(sources) && sources.length > 0 && (
                             <div className="mt-3 flex flex-wrap items-center gap-1.5">

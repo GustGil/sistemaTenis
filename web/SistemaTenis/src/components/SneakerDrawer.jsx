@@ -11,6 +11,7 @@ import {
 } from '../utils/format'
 import { RadarChart } from './RadarChart'
 import { RatingMeter } from './RatingMeter'
+import { SneakerImage } from './SneakerImage'
 
 export function SneakerDrawer({
   sneakerSummary,
@@ -126,6 +127,11 @@ export function SneakerDrawer({
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Foto do Tênis */}
+            <div className="relative aspect-[16/9] w-full shrink-0 overflow-hidden border-b border-[#0C0C0D]/12 bg-[#141417]">
+              <SneakerImage sneaker={shoe} alt={shoe.name} className="h-full w-full object-cover" />
             </div>
 
             {/* Corpo do Raio-X */}

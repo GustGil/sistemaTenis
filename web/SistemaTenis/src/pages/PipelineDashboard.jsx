@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   approveHumanVerification,
   discoverSneakers,
+  getAdminObservability,
   getAdminSettings,
   getChatAuditDetail,
   getPipelineSneakers,
@@ -260,6 +261,8 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
   const [auditSessions, setAuditSessions] = useState([])
   const [auditLoading, setAuditLoading] = useState(false)
   const [selectedAuditDetail, setSelectedAuditDetail] = useState(null)
+  const [obsData, setObsData] = useState(null)
+  const [obsLoading, setObsLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [stateFilter, setStateFilter] = useState('all') // 'all' | 'running' | 'frozen' | 'failed'
   const [minimizedStages, setMinimizedStages] = useState({})
@@ -885,6 +888,27 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
     }
   }, [])
 
+  const loadObservability = useCallback(async () => {
+    setObsLoading(true)
+    try {
+      const snap = await getAdminObservability()
+      setObsData(snap)
+      setErrorMsg('')
+    } catch (err) {
+      setErrorMsg(err.message)
+    } finally {
+      setObsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (activeView !== 'observability') return undefined
+    const timer = setInterval(() => {
+      loadObservability()
+    }, 15000)
+    return () => clearInterval(timer)
+  }, [activeView, loadObservability])
+
   const handleOpenAuditSession = async (sessionId) => {
     try {
       const detail = await getChatAuditDetail(sessionId)
@@ -1271,6 +1295,21 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
                 }`}
               >
                 <span>{isEn ? 'Chat Audits' : 'Auditoria de Conversas'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('observability')
+                  loadObservability()
+                }}
+                className={`flex items-center gap-2 border px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-wider transition-colors ${
+                  activeView === 'observability'
+                    ? 'border-violet-400 bg-violet-400 text-[#0C0C0D]'
+                    : 'border-white/15 bg-[#0C0C0D] text-[#D8D8DF] hover:border-violet-400/50'
+                }`}
+              >
+                <span>{isEn ? 'Observability & FinOps' : 'Observabilidade & FinOps'}</span>
               </button>
             </div>
 
@@ -2232,6 +2271,320 @@ export function PipelineDashboard({ user, onLogout, onNavigate }) {
                 )}
               </div>
             </div>
+          </section>
+        ) : activeView === 'observability' ? (
+          <section className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-violet-400/30 bg-[#121215] p-4">
+              <div>
+                <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-violet-300">
+                  {isEn
+                    ? 'OBSERVABILITY, FINOPS & ALERTS (REAL-TIME)'
+                    : 'OBSERVABILIDADE, FINOPS & ALERTAS (TEMPO REAL)'}
+                </h2>
+                <p className="mt-1 text-xs text-[#9A9AA4]">
+                  {isEn
+                    ? 'Live metrics directly from the Go API (auto-refresh 15s). Works locally and on Render.'
+                    : 'Métricas ao vivo direto da API Go (atualização a cada 15s). Funciona localmente e no Render.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {obsData?.links?.grafana_url && (
+                  <a
+                    href={obsData.links.grafana_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="border border-white/15 bg-[#0C0C0D] px-3 py-1.5 font-mono text-xs font-bold uppercase text-[#D8D8DF] hover:border-violet-400 hover:text-violet-300"
+                  >
+                    Grafana ↗
+                  </a>
+                )}
+                {obsData?.links?.prometheus_url && (
+                  <a
+                    href={obsData.links.prometheus_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="border border-white/15 bg-[#0C0C0D] px-3 py-1.5 font-mono text-xs font-bold uppercase text-[#D8D8DF] hover:border-violet-400 hover:text-violet-300"
+                  >
+                    Prometheus ↗
+                  </a>
+                )}
+                <button
+                  type="button"
+                  disabled={obsLoading}
+                  onClick={() => loadObservability()}
+                  className="bg-violet-400 px-3.5 py-1.5 font-mono text-xs font-extrabold uppercase text-[#0C0C0D] hover:bg-violet-300 disabled:opacity-40"
+                >
+                  {obsLoading
+                    ? isEn
+                      ? 'Syncing...'
+                      : 'Sincronizando...'
+                    : isEn
+                      ? 'Refresh'
+                      : 'Atualizar'}
+                </button>
+              </div>
+            </div>
+
+            {!obsData ? (
+              <div className="h-40 animate-pulse border border-white/10 bg-[#121215]" />
+            ) : (
+              <>
+                {/* Semáforo dos 4 Alertas */}
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {(obsData.alerts || []).map((al) => {
+                    const badgeCls =
+                      al.state === 'critical'
+                        ? 'border-red-500/60 bg-red-500/15 text-red-300'
+                        : al.state === 'warning'
+                          ? 'border-amber-400/60 bg-amber-400/15 text-amber-300'
+                          : 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
+                    return (
+                      <div key={al.id} className={`border p-4 ${badgeCls}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] font-bold uppercase tracking-wider">
+                            {al.title}
+                          </span>
+                          <span className="font-mono text-[10px] font-extrabold uppercase">
+                            {al.state === 'ok' ? '● OK' : al.state === 'warning' ? '▲ ATENÇÃO' : '■ CRÍTICO'}
+                          </span>
+                        </div>
+                        <div className="mt-2 font-mono text-xs font-semibold text-white">
+                          {al.summary}
+                        </div>
+                        <div className="mt-1 font-mono text-[10px] opacity-75">
+                          Meta: {al.threshold}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                {/* Bloco 1: FinOps & Saúde do RAG */}
+                <div className="grid gap-4 lg:grid-cols-12">
+                  <div className="space-y-4 border border-white/12 bg-[#121215] p-5 lg:col-span-6">
+                    <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-[#C8FF00]">
+                      01 · FINOPS & TOKENS LLM
+                    </h3>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">CUSTO USD</div>
+                        <div className="mt-1 font-mono text-base font-bold text-[#C8FF00]">
+                          ${Number(obsData.finops?.total_cost_usd || 0).toFixed(4)}
+                        </div>
+                      </div>
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">CUSTO BRL</div>
+                        <div className="mt-1 font-mono text-base font-bold text-white">
+                          R$ {Number(obsData.finops?.total_cost_brl || 0).toFixed(2)}
+                        </div>
+                      </div>
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">PROMPT TOKENS</div>
+                        <div className="mt-1 font-mono text-base font-bold text-sky-300">
+                          {Math.round(obsData.finops?.prompt_tokens || 0).toLocaleString('pt-BR')}
+                        </div>
+                      </div>
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">COMPLETION</div>
+                        <div className="mt-1 font-mono text-base font-bold text-violet-300">
+                          {Math.round(obsData.finops?.completion_tokens || 0).toLocaleString('pt-BR')}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(obsData.finops?.by_model || []).length > 0 && (
+                      <div className="space-y-1.5 border-t border-white/10 pt-3">
+                        {obsData.finops.by_model.map((m) => (
+                          <div
+                            key={m.model}
+                            className="flex items-center justify-between bg-[#0C0C0D] px-3 py-2 font-mono text-xs"
+                          >
+                            <span className="text-white">{m.model}</span>
+                            <span className="text-[#C8FF00]">
+                              {Math.round(m.prompt_tokens + m.completion_tokens).toLocaleString('pt-BR')} tok · ${Number(m.cost_usd).toFixed(4)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-4 border border-white/12 bg-[#121215] p-5 lg:col-span-6">
+                    <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-sky-300">
+                      01B · SAÚDE DO RAG & SATISFAÇÃO
+                    </h3>
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">SATISFAÇÃO</div>
+                        <div className="mt-1 font-mono text-base font-bold text-emerald-300">
+                          {Number(obsData.rag?.satisfaction_pct || 0).toFixed(1)}%
+                        </div>
+                        <div className="font-mono text-[10px] text-[#8E8E98]">
+                          +{obsData.rag?.feedback_positive || 0} / -{obsData.rag?.feedback_negative || 0}
+                        </div>
+                      </div>
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">ADERÊNCIA MÉDIA</div>
+                        <div className="mt-1 font-mono text-base font-bold text-[#C8FF00]">
+                          {Number(obsData.rag?.adherence_avg_pct || 0).toFixed(1)}%
+                        </div>
+                      </div>
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">GUARDRAILS</div>
+                        <div className="mt-1 font-mono text-base font-bold text-amber-300">
+                          {obsData.rag?.guardrail_total || 0}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 border-t border-white/10 pt-3">
+                      <div className="font-mono text-[10px] uppercase text-[#9A9AA4]">
+                        Latência por Etapa do RAG (P95 / Média)
+                      </div>
+                      {(obsData.rag?.stages || []).length === 0 ? (
+                        <p className="font-mono text-xs text-[#6E6E78]">
+                          {isEn ? 'No RAG calls recorded yet.' : 'Nenhuma chamada RAG registrada ainda.'}
+                        </p>
+                      ) : (
+                        obsData.rag.stages.map((st) => (
+                          <div key={st.stage} className="space-y-1">
+                            <div className="flex justify-between font-mono text-[11px]">
+                              <span className="text-white">{st.stage} ({st.count}x)</span>
+                              <span className="text-sky-300">
+                                P95 {Math.round(st.p95_ms)}ms · avg {Math.round(st.avg_ms)}ms
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full bg-[#0C0C0D]">
+                              <div
+                                className="h-1.5 bg-sky-400"
+                                style={{ width: `${Math.min(100, (st.p95_ms / 5000) * 100)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bloco 2 & 3: Governança do Scraper + Demanda por Modalidade */}
+                <div className="grid gap-4 lg:grid-cols-12">
+                  <div className="space-y-4 border border-white/12 bg-[#121215] p-5 lg:col-span-6">
+                    <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-amber-300">
+                      02 · GOVERNANÇA DA COLETA (SCRAPER)
+                    </h3>
+                    <div className="grid grid-cols-4 gap-2">
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">AUTONOMIA</div>
+                        <div className="mt-1 font-mono text-base font-bold text-emerald-300">
+                          {Number(obsData.scraper?.autonomy_pct || 0).toFixed(1)}%
+                        </div>
+                      </div>
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">AUTO</div>
+                        <div className="mt-1 font-mono text-base font-bold text-white">
+                          {obsData.scraper?.auto_validated || 0}
+                        </div>
+                      </div>
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">REVISÃO</div>
+                        <div className="mt-1 font-mono text-base font-bold text-amber-300">
+                          {obsData.scraper?.human_verification || 0}
+                        </div>
+                      </div>
+                      <div className="border border-white/10 bg-[#0C0C0D] p-3">
+                        <div className="font-mono text-[10px] text-[#9A9AA4]">ERROS</div>
+                        <div className="mt-1 font-mono text-base font-bold text-red-300">
+                          {obsData.scraper?.errors_total || 0}
+                        </div>
+                      </div>
+                    </div>
+
+                    {(obsData.scraper?.by_source || []).length > 0 && (
+                      <div className="space-y-1.5 border-t border-white/10 pt-3">
+                        {obsData.scraper.by_source.slice(0, 6).map((src) => (
+                          <div
+                            key={src.source}
+                            className="flex items-center justify-between bg-[#0C0C0D] px-3 py-2 font-mono text-xs"
+                          >
+                            <span className="text-white">{src.source}</span>
+                            <span className="text-[#9A9AA4]">
+                              auto:{src.auto_validated} · rev:{src.human_verification} · rej:{src.rejected}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-4 border border-white/12 bg-[#121215] p-5 lg:col-span-6">
+                    <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-emerald-300">
+                      03 · DEMANDA POR MODALIDADE & LACUNAS
+                    </h3>
+                    {(obsData.demand?.modalities || []).length === 0 ? (
+                      <p className="font-mono text-xs text-[#6E6E78]">
+                        {isEn
+                          ? 'No modality searches recorded yet.'
+                          : 'Nenhuma busca por modalidade registrada ainda.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {obsData.demand.modalities.map((m) => (
+                          <div
+                            key={m.modality}
+                            className="flex items-center justify-between bg-[#0C0C0D] px-3 py-2 font-mono text-xs"
+                          >
+                            <span className="text-white">{m.modality}</span>
+                            <span className="bg-emerald-400/15 px-2 py-0.5 text-emerald-300">
+                              {m.searches} {isEn ? 'searches' : 'buscas'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Bloco 4: SRE & Infraestrutura Go */}
+                <div className="space-y-4 border border-white/12 bg-[#121215] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-violet-300">
+                      04 · SRE & INFRAESTRUTURA GO
+                    </h3>
+                    <div className="flex flex-wrap gap-4 font-mono text-xs text-[#D8D8DF]">
+                      <span>Req: <strong>{obsData.sre?.requests_total || 0}</strong></span>
+                      <span>5xx: <strong className="text-red-300">{Number(obsData.sre?.error_5xx_pct || 0).toFixed(2)}%</strong></span>
+                      <span>Goroutines: <strong className="text-[#C8FF00]">{obsData.sre?.goroutines || 0}</strong></span>
+                      <span>RSS: <strong>{Number(obsData.sre?.memory_rss_mb || 0).toFixed(1)} MB</strong></span>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left font-mono text-xs">
+                      <thead className="border-b border-white/10 text-[10px] uppercase text-[#9A9AA4]">
+                        <tr>
+                          <th className="py-2">Método</th>
+                          <th className="py-2">Rota</th>
+                          <th className="py-2">Req</th>
+                          <th className="py-2">Média (ms)</th>
+                          <th className="py-2">P95 (ms)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {(obsData.sre?.routes || []).slice(0, 12).map((rt) => (
+                          <tr key={`${rt.method}-${rt.route}`}>
+                            <td className="py-2 text-[#C8FF00]">{rt.method}</td>
+                            <td className="py-2 text-white">{rt.route}</td>
+                            <td className="py-2">{rt.count}</td>
+                            <td className="py-2">{rt.avg_ms.toFixed(1)}</td>
+                            <td className="py-2">{rt.p95_ms.toFixed(1)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
           </section>
         ) : (
           <div className="space-y-5">

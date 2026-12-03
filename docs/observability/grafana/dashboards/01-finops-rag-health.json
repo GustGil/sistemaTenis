@@ -1,0 +1,219 @@
+{
+  "uid": "trainki-finops-rag",
+  "title": "TRAINKI · 01 FinOps & Saúde do RAG",
+  "tags": ["trainki", "finops", "rag"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "templating": {
+    "list": [
+      {
+        "name": "model",
+        "label": "Modelo LLM",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+        "query": "label_values(trainki_llm_tokens_total, model)",
+        "includeAll": true,
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" }
+      },
+      {
+        "name": "usd_brl_rate",
+        "label": "Taxa USD/BRL",
+        "type": "textbox",
+        "query": "5.80",
+        "current": { "text": "5.80", "value": "5.80" }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Custo Acumulado LLM (USD)",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        { "expr": "sum(trainki_llm_estimated_cost_usd_total{model=~\"$model\"})", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 4,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 3 },
+              { "color": "red", "value": 5 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Custo Acumulado LLM (BRL)",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        { "expr": "sum(trainki_llm_estimated_cost_usd_total{model=~\"$model\"}) * $usd_brl_rate", "refId": "A" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyBRL",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 17.4 },
+              { "color": "red", "value": 29 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Custo Médio por Conversa (USD)",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "sum(trainki_llm_estimated_cost_usd_total) / clamp_min(sum(trainki_http_requests_total{route=\"/api/v1/chat/recommendations\",status_code=\"200\"}), 1)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 5,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.02 },
+              { "color": "red", "value": 0.05 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Satisfação do Chat (% Positivo)",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "100 * sum(trainki_chat_feedback_total{feedback=\"POSITIVE\"}) / clamp_min(sum(trainki_chat_feedback_total), 1)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 70 },
+              { "color": "green", "value": 85 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Latência P95 por Etapa do RAG (SLA 5s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(trainki_rag_stage_duration_seconds_bucket[5m])) by (le, stage))",
+          "legendFormat": "P95 {{stage}}",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(trainki_rag_stage_duration_seconds_bucket[5m])) by (le, stage))",
+          "legendFormat": "P99 {{stage}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": { "thresholdsStyle": { "mode": "line+area" } },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 3 },
+              { "color": "red", "value": 5 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Consumo de Tokens por Tipo (Prompt vs Completion)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (model, token_type) (rate(trainki_llm_tokens_total{model=~\"$model\"}[5m])) * 60",
+          "legendFormat": "{{model}} ({{token_type}})/min",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Aderência Média Retornada pelo RAG (%)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        {
+          "expr": "rate(trainki_rag_adherence_percentage_sum[15m]) / clamp_min(rate(trainki_rag_adherence_percentage_count[15m]), 1e-9)",
+          "legendFormat": "Aderência Média %",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "custom": { "thresholdsStyle": { "mode": "line" } },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 70 },
+              { "color": "green", "value": 80 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "piechart",
+      "title": "Proporção de Feedback (POSITIVE vs NEGATIVE)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "trainki-prometheus" },
+      "targets": [
+        { "expr": "sum by (feedback) (trainki_chat_feedback_total)", "legendFormat": "{{feedback}}", "refId": "A" }
+      ]
+    }
+  ]
+}

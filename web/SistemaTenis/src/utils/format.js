@@ -60,15 +60,19 @@ export function hasComparableMetrics(sneaker) {
 
 const EDITORIAL_FALLBACK_IMAGES = [heroEditorialImg, craftSoleImg, athleteStrideImg]
 
-export function resolveSneakerImage(sneaker) {
-  const candidate = typeof sneaker?.image_url === 'string' ? sneaker.image_url.trim() : ''
-  if (candidate.startsWith('https://') || candidate.startsWith('/')) {
-    return candidate
-  }
+export function resolveSneakerFallbackImage(sneaker) {
   const seedStr = String(sneaker?.id || sneaker?.name || 'trainki')
   let hash = 0
   for (let i = 0; i < seedStr.length; i += 1) {
     hash = (hash * 31 + seedStr.charCodeAt(i)) >>> 0
   }
   return EDITORIAL_FALLBACK_IMAGES[hash % EDITORIAL_FALLBACK_IMAGES.length]
+}
+
+export function resolveSneakerImage(sneaker) {
+  const candidate = typeof sneaker?.image_url === 'string' ? sneaker.image_url.trim() : ''
+  if (candidate.startsWith('https://') || candidate.startsWith('/')) {
+    return candidate
+  }
+  return resolveSneakerFallbackImage(sneaker)
 }

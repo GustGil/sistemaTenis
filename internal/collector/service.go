@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sistemaTenis/internal/llm"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/product"
 	"sistemaTenis/internal/queryGenerator"
@@ -276,6 +277,7 @@ func (s *Service) ProcessSneaker(ctx context.Context, sneaker models.Tenis) erro
 			if holdErr := s.shoeRepo.HoldForHumanVerification(ctx, sneaker.ID, fmt.Sprintf("conflito entre fontes na coleta: %s", reason)); holdErr != nil {
 				return holdErr
 			}
+			metrics.Default().IncScraperItem("HUMAN_VERIFICATION", sneaker.Url)
 			_ = s.queryRepo.MarkQueriesExecuted(ctx, sneaker.ID, queryIDs)
 			s.emitter.Emit(queryGenerator.PipelineEvent{
 				Stage:     StageAgenticCollector,
@@ -394,6 +396,7 @@ func (s *Service) triggerRollback(ctx context.Context, sneakerID bson.ObjectID, 
 	}
 	if nextStatus == models.StatusCollectionFailed {
 		_ = s.queryRepo.ArchiveActiveBySneaker(ctx, sneakerID)
+		metrics.Default().IncScraperItem("REJECTED", "")
 	}
 
 	s.emitter.Emit(queryGenerator.PipelineEvent{
@@ -424,8 +427,13 @@ func (s *Service) fetchPagesBounded(ctx context.Context, urls []string) []Fetche
 				return
 			}
 
+			fetchStart := time.Now()
 			page, err := s.fetcher.FetchPage(ctx, targetURL)
+			metrics.Default().ObserveScraperDuration(targetURL, time.Since(fetchStart))
 			if err != nil || page == nil {
+				if err != nil {
+					metrics.Default().IncScraperError(targetURL, classifyFetchError(err))
+				}
 				return
 			}
 			ordered[i] = page
@@ -440,4 +448,18 @@ func (s *Service) fetchPagesBounded(ctx context.Context, urls []string) []Fetche
 		}
 	}
 	return pages
+}
+
+func classifyFetchError(err error) string {
+	if err == nil {
+		return "unknown"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timeout") {
+		return "timeout"
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "status") || strings.Contains(lower, "http") {
+		return "http_error"
+	}
+	return "fetch_error"
 }

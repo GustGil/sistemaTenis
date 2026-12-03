@@ -13,6 +13,7 @@ import (
 	"sistemaTenis/internal/auth"
 	"sistemaTenis/internal/care"
 	"sistemaTenis/internal/discovery"
+	"sistemaTenis/internal/metrics"
 	"sistemaTenis/internal/models"
 	"sistemaTenis/internal/pipeline"
 	"sistemaTenis/internal/product"
@@ -1389,5 +1390,124 @@ func TestAdminSettingsAndChatAuditsRBACAndContracts(t *testing.T) {
 	_ = json.Unmarshal(adminChatRec.Body.Bytes(), &adminChatResp)
 	if adminChatResp.Data["rag_diagnostics"] == nil {
 		t.Fatal("expected rag_diagnostics populated for admin user")
+	}
+}
+
+func TestMetricsEndpointAndChatFeedbackInstrumentation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("METRICS_BASIC_AUTH_USER", "prometheus")
+	t.Setenv("METRICS_BASIC_AUTH_PASS", "prom-secret")
+
+	turnID := bson.NewObjectID()
+	auditStub := &stubAuditRepo{}
+	chatH := NewChatHandler(nil)
+	chatH.SetAuditRepository(auditStub)
+
+	router := api.NewRouter(api.RouterConfig{
+		MetricsRegistry: metrics.Default(),
+		RequireAuth: func(c *gin.Context) {
+			c.Set(middleware.ContextUserIDKey, bson.NewObjectID().Hex())
+			c.Set(middleware.ContextRoleKey, models.RoleUser)
+			c.Next()
+		},
+		Registrars: []api.RouteRegistrar{chatH},
+	})
+
+	// 1. Unauthenticated /metrics -> 401
+	unauthRec := httptest.NewRecorder()
+	router.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without basic auth, got %d", unauthRec.Code)
+	}
+
+	// 2. Trigger feedback endpoint
+	fbRec := httptest.NewRecorder()
+	fbReq := httptest.NewRequest(http.MethodPost, "/api/v1/chat/turns/"+turnID.Hex()+"/feedback", strings.NewReader(`{"feedback":"useful"}`))
+	fbReq.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(fbRec, fbReq)
+	if fbRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on feedback, got %d", fbRec.Code)
+	}
+
+	// 3. Authenticated /metrics -> 200 with HTTP + feedback metrics
+	authRec := httptest.NewRecorder()
+	authReq := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	authReq.SetBasicAuth("prometheus", "prom-secret")
+	router.ServeHTTP(authRec, authReq)
+	if authRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid basic auth, got %d", authRec.Code)
+	}
+	body := authRec.Body.String()
+	if !strings.Contains(body, `trainki_http_requests_total{method="POST",route="/api/v1/chat/turns/:turnId/feedback",status_code="200"}`) {
+		t.Fatalf("expected HTTP template metric in /metrics output")
+	}
+	if !strings.Contains(body, `trainki_chat_feedback_total{feedback="POSITIVE"}`) {
+		t.Fatalf("expected POSITIVE chat feedback metric in /metrics output")
+	}
+}
+
+func TestModalitySearchMetricsIncrement(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("METRICS_BASIC_AUTH_USER", "prometheus")
+	t.Setenv("METRICS_BASIC_AUTH_PASS", "prom-secret")
+
+	repo := newFakeCatalogRepo()
+	h := NewSneakerHandler(repo)
+	router := api.NewRouter(api.RouterConfig{
+		MetricsRegistry: metrics.Default(),
+		Registrars:      []api.RouteRegistrar{h},
+	})
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/sneakers?modality=road_running", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on modality list, got %d", rec.Code)
+	}
+
+	mRec := httptest.NewRecorder()
+	mReq := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	mReq.SetBasicAuth("prometheus", "prom-secret")
+	router.ServeHTTP(mRec, mReq)
+	if !strings.Contains(mRec.Body.String(), `trainki_modality_searches_total{modality="road_running"}`) {
+		t.Fatal("expected trainki_modality_searches_total{modality=\"road_running\"} in /metrics")
+	}
+}
+
+func TestAdminObservabilityEndpointRBAC(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	adminH := NewAdminHandler(nil, nil)
+
+	router := api.NewRouter(api.RouterConfig{
+		MetricsRegistry: metrics.Default(),
+		RequireAuth: func(c *gin.Context) {
+			role := c.GetHeader("X-Test-Role")
+			if role == "" {
+				role = models.RoleUser
+			}
+			c.Set(middleware.ContextUserIDKey, bson.NewObjectID().Hex())
+			c.Set(middleware.ContextRoleKey, role)
+			c.Next()
+		},
+		RequireAdmin: middleware.RequireAdmin(),
+		Registrars:   []api.RouteRegistrar{adminH},
+	})
+
+	userRec := httptest.NewRecorder()
+	userReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/observability", nil)
+	userReq.Header.Set("X-Test-Role", models.RoleUser)
+	router.ServeHTTP(userRec, userReq)
+	if userRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin on /admin/observability, got %d", userRec.Code)
+	}
+
+	adminRec := httptest.NewRecorder()
+	adminReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/observability", nil)
+	adminReq.Header.Set("X-Test-Role", models.RoleAdmin)
+	router.ServeHTTP(adminRec, adminReq)
+	if adminRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for admin on /admin/observability, got %d: %s", adminRec.Code, adminRec.Body.String())
+	}
+	if !strings.Contains(adminRec.Body.String(), `"finops"`) || !strings.Contains(adminRec.Body.String(), `"alerts"`) {
+		t.Fatalf("expected finops and alerts in observability response, got %s", adminRec.Body.String())
 	}
 }
